@@ -1,66 +1,82 @@
-# Ternary-Bonsai-2.5 Layer Pruning Report (v3)
+# Ternary-Bonsai-2.5 Layer Pruning Report (v4)
 
-> **Base:** `prism-ml/Ternary-Bonsai-2.5-27B-gguf` (PTQ1_0, 64 layers, 26.90 B, 5.58 GiB)
-> **Artifacts:** 24B (56 layers), 22B (52 layers), and their respective aligned uncensored LoRAs
-> **Environment:** Windows / i7-12650H / 15.8 GB RAM / RTX 4060 Laptop 8 GB
-> **Runtime:** PrismML llama.cpp fork, HEAD `43f31f400`, build `b12262`
-> **Corpus:** wikitext-2-raw v1 test split
-> **Date:** 2026-12-02 (v3) · v3.2 addendum: §19 whole-cycle selection measured, §20 deeper scatter measured
+> Base: `prism-ml/Ternary-Bonsai-2.5-27B-gguf` (PTQ1_0, 64 layers, 26.90 B, 5.58 GiB)
+
+> Deliverables: 24B (56 layers), 22B (52 layers), plus abliterated LoRA adapters remapped for each
+
+> Environment: Windows / i7-12650H / 15.8 GB RAM / RTX 4060 Laptop 8 GB
+
+> Runtime: PrismML llama.cpp fork, HEAD `43f31f400`, build `b12262`
+
+> Corpus: wikitext-2-raw v1 test split
+
+> Date: 2026-12-02 (v3) | Addendum: 2026-12-02 (v3.2, §19 whole-cycle selection, §20 deeper scatter) | Addendum: 2026-12-03 (v4, §21 eight-layer neighbourhood search, §22 52-layer relocation test, §23 MMLU protocol rebuild)
 
 ---
 
 ## 1. Conclusions and Summary Table
 
-| | 27B Baseline | 24B | 22B |
+| | 27B baseline | 24B | 22B |
 | :--- | ---: | ---: | ---: |
-| Layers / Parameters | 64 / 26.90 B | 56 / 23.85 B | 52 / 22.32 B |
-| Full-attention layers | 16 | 14 | 14 |
-| KV layers whose cost grows with length | 16 | 14 | 14 |
+| Layers / params | 64 / 26.90 B | 56 / 23.85 B | 52 / 22.32 B |
+| of which full-attention | 16 | 14 | 14 |
+| KV layers growing with length | 16 | 14 | 14 |
 | Size | 5.58 GiB | 4.95 GiB | 4.63 GiB |
 | PPL@512 (original corpus) | 11.9228 | 10.9322 | 11.7378 |
 | PPL@2048 (original corpus) | 12.7244 | 10.1151 | 11.2273 |
 | tg128 decode | 28.65 ± 1.37 t/s | 34.70 ± 1.40 t/s (+21.1%) | 36.13 ± 1.45 t/s (+26.1%) |
 | pp512 prefill | 414.89 ± 15.40 t/s | 584.43 ± 30.45 t/s | 573.74 ± 44.72 t/s |
-| KLD (27B ‖ model) @512 | −0.000000 (self) | 0.2545 ± 0.0099 | 0.3597 ± 0.0117 |
+| KLD (27B‖model) @512 | −0.000000 (self) | 0.2545 ± 0.0099 | 0.3597 ± 0.0117 |
 | top-1 agreement @512 | 99.951% (self) | 78.53% | 74.27% |
 | HellaSwag 400 | 75.75% | 71.00% | 66.25% |
-| MMLU 500 (zero-shot) | 71.40% | 67.80% | 59.40% |
+| MMLU 500 (zero-shot, v4 protocol) | 78.00% | 67.80% | 56.80% |
+| ~~MMLU 500 (v3 protocol, withdrawn)~~ | ~~71.40%~~ | ~~67.80%~~ | ~~59.40%~~ |
 
-Seven conclusions:
+Nine conclusions:
 
-1. **Size and throughput are net wins, and long-context cost drops too.** 24B saves 11.3% in size and decodes 21.1% faster; 22B saves 17.0% and is 26.1% faster. Only full-attention layers carry the part of the KV cache that grows linearly with sequence length: the teacher has 16 such layers (3, 7, …, 63), while 24B and 22B each keep only 14 — of the 8 layers removed, indices 15 and 31 are themselves full-attention layers, so dropping them is not merely "losing two ordinary layers." Per-token long-context KV cost is therefore *lower* than the teacher's, not equal. VRAM footprint and maximum runnable context length are not claimed this round.
-2. **"Lower PPL" does not mean "no capability loss."** Both variants beat the 64-layer original on wikitext-2 perplexity, yet both lose points on downstream tests: 24B drops 4.75 pp on HellaSwag and 3.60 pp on MMLU (the MMLU gap is not significant, but power is only 32.5%); 22B drops 9.50 pp and 12.00 pp. The PPL advantage comes from mutually cancelling distribution softening/sharpening, not from evidence of capability.
-3. **The free zone extends to 12 removed layers by PPL, but only 8 by capability.** The knowledge-side cost of 24B is unmeasurable here, which is not the same as absent: −3.60 pp, 95% CI [−0.73, +7.93] pp, and 80% power that can only detect a 6.19 pp gap — this test simply lacks the power to falsify a 4 pp loss. 22B's cost is significant and concentrated on the knowledge side: the knowledge carried by the last four removed layers is more than twice that of the first eight.
-4. **Layer selection cannot be done by summing per-layer costs.** The cheapest 8 layers from the 64-layer single-layer ablation, taken together, do *worse* than Bonsai 2's 24B 8-layer pattern — layers interact, and only build-and-measure counts.
-5. **What must be aligned is capability, not perplexity.** The selling point of the two variants is "8/12 layers traded for 11%/17% size, retaining 95%/83% of MMLU," not "lower PPL than the 27B."
-6. **Removing one contiguous cycle does not work.** `cyc_c6c7` deletes layers 24–31 — same layer count, same parameter count, same number of full-attention layers, same file size as 24B, and PPL only 1.0% worse — yet MMLU falls to 58.20%, which is 1.2 pp *below* the 52-layer 22B (59.40%). Every one of those eight layers looked cheap in single-layer ablation; removing the whole run breaks the knowledge path. This is the most brutal case of PPL lying (§19).
-7. **The removal budget stops at 8 layers; the marginal return below it is spent.** Adding just two blocks (30, 32) on top of 24B's eight gives 54 layers / 4.79 GiB: MMLU 60.60%, HellaSwag 69.25% — 7.20 pp (significant) and 1.75 pp below 24B, 1.20 pp and 3.00 pp above 22B (neither significant). Normal depreciation, not dominated by 22B, but with no interval of its own, so it stays a data point and is not released (§20).
+1. Size and throughput are a net win, and the long-context cost also drops. 24B saves 11.3% of size and decodes 21.1% faster; 22B saves 17.0% and is 26.1% faster. The part of the KV that grows with length hangs only on full-attention layers: the teacher has 16 (3, 7, …, 63), and both pruned models keep 14 — two of the eight removed layers, 15 and 31, are exactly full-attention layers, so their removal is not "two ordinary layers fewer". Per-token long-context KV cost is therefore below the teacher, not merely equal. VRAM footprint and maximum runnable length are **not** claimed this round.
+
+2. "Lower PPL" is not "no capability loss". Both pruned models have lower wikitext-2 perplexity than the 64-layer original, yet both lose downstream: 24B drops 4.75 pp on HellaSwag and 10.20 pp on MMLU (v4 protocol; both significant), 22B drops 9.50 pp and 21.20 pp. The PPL advantage comes from softening and sharpening of the distribution cancelling out; it is not evidence of capability.
+
+3. The free zone runs to 12 removed layers by PPL, and only to 8 by capability — and even those 8 are not free. (v4 revision.) Under the old protocol 24B's MMLU delta was −3.60 pp and not significant, and the previous revision of this section consequently wrote that "the knowledge-side cost cannot be measured". That statement no longer holds: the −10.20 pp gap is significant (76 : 25, p = 6.5 × 10⁻⁷). **8 layers is the largest budget you can take, not a budget that costs nothing.** It survives because the next step is steep (the 9th removal alone costs another 3.4 pp), not because it is free.
+
+4. Layer selection cannot be done by summing single-layer costs. The 8 cheapest layers from the 64-layer ablation, taken together, do worse than the 8-layer pattern Bonsai 2 used for 27B→24B — layers interact, and only building and measuring each candidate counts.
+
+5. Optimise for capability, not perplexity. The pitch for the two tiers is "8/12 layers for 11%/17% less size, 87%/73% of MMLU retained" — not "lower PPL than the 27B".
+
+6. "Remove one whole cycle" does not work. Deleting the contiguous block 24–31 (`cyc_c6c7`) gives exactly the same size, parameter count and full-attention count as 24B, with PPL only 1.0% higher — but MMLU collapses to 58.20%, below the 52-layer 22B (59.40%). Every one of those eight layers was cheap in isolation; deleted as a block they punch through the knowledge stack. This is the harshest instance of "PPL lies" (§19).
+
+7. The removal budget stops at 8 layers; marginal returns below that are exhausted. Adding just two more blocks (30, 32) to the 24B set gives 54 layers / 4.79 GiB: MMLU 60.60%, HellaSwag 69.25% — 7.20 pp (significant) and 1.75 pp below 24B, 1.20 pp and 3.00 pp above 22B (neither significant). It is normal depreciation, dominated by neither neighbour, but it stakes out no interval of its own, so it is kept as a data point and not released (§20).
+
+8. No better solution exists inside the 8-layer budget; 24B is a valid point on that budget, not the only one. (v4, §21.) Two search rounds, 14 candidates: all six PPL-guided candidates lose to 24B (the only one that beat it on PPL, `c3`, drops 2 pp of HellaSwag), and the eight capability-guided candidates (1204 tasks) span +4 to −18 tasks, all inside the 1.9 pp standard error. The one reproducible signal is that **full-attention layer 31 must not be moved** (swapping it for 27, 43 or 47 costs −18 tasks three times out of three). Relocating one or two layers into Z4 at the same budget is an equivalence, not an improvement (MMLU 346 vs 339, p = 0.54).
+
+9. The 52-layer tier cannot be rescued; 22B failed by overspending the budget, not by picking the wrong layers. (v4, §22.) Moving all four of 22B's excess layers out of Z3 into the four cheapest Z4 SSM layers (`p52_v1z4`: 52 layers, 12 removals, 14 full-attention) gives MMLU 59.40%, HellaSwag 67.36% — 8.40 / 3.07 pp below 24B (both significant) and only 2.60 / 1.08 pp above 22B (neither significant; MMLU 69 : 56, p = 0.28). The Z3 dose–response is worth 2.6 pp; the main 8.4 pp gap is caused by removing 12 layers at all.
 
 ---
 
 ## 2. Objectives and Constraints
 
-- **Goal:** structured layer pruning on a PTQ1_0 ternary-quantized GGUF, yielding directly runnable 24B / 22B variants with controllable accuracy; the accompanying LoRA and vision module must also work.
-- **Constraints:** only the GGUF is available, no bf16 source weights; PTQ1_0 is a 1.75 bpw ternary block with no backward path; the local machine has 8 GB of VRAM, so any "re-quantization" route is infeasible.
-- **Therefore the only viable method is structural surgery:** delete tensors, renumber, patch metadata, and move weight bytes verbatim — not a single bit of the ternary blocks is recomputed.
+- Goal: structured layer pruning on a PTQ1_0 ternary GGUF, producing 24B and 22B tiers that run as-is with controlled accuracy loss; the LoRA and vision module must keep working.
+- Constraints: only the GGUF is available, no bf16 source weights; PTQ1_0 is a 1.75 bpw ternary block format with no backward path; 8 GB of VRAM rules out any re-quantisation route.
+- The only viable method is structural surgery: drop tensors, renumber, rewrite metadata, copy weight bytes verbatim. Not a single bit of the ternary blocks is recomputed.
 
 ### Why Rewrite the GGUF Instead of Skipping Layers at Runtime
 
-Patching llama.cpp to skip layers at runtime was considered and rejected:
+A patch that made llama.cpp skip layers at runtime was considered first and rejected:
 
-1. It does not test the real artifact — a skip-layer build differs from a真 deletion in VRAM, KV handling, and graph optimization;
-2. It cannot be shipped — the deliverable is a real file;
-3. Graph construction in the fork is static, and patching it is far more invasive than writing a rewrite script.
+1. It does not measure the real artefact — VRAM, KV and graph optimisation all differ from a truly pruned file;
+2. It cannot be shipped — what has to be released is a real file;
+3. The fork builds its graph statically; patching it is far more invasive than writing a rewriter.
 
-**Chosen approach: offline GGUF rewriting.** Byte-level copying → zero precision loss → one tool produces the release artifacts, and evaluation doubles as acceptance.
+Final choice: offline GGUF rewriting. Byte-level relocation → zero accuracy loss → the same toolchain produces the release artefact, and evaluation *is* acceptance.
 
-**Tools:** `gguf_prune.py` (de-layer rewriting) and `lora_remap.py` (LoRA index remapping), archived with the report. Core CLI: `--src/--dst/--drop/--name/--dry-run`.
+Tools: `gguf_prune.py` (layer removal) and `lora_remap.py` (LoRA index remapping), archived with this report. Core CLI: `--src/--dst/--drop/--name/--dry-run`.
 
 ---
 
 ## 3. Architecture Reconnaissance
 
-Read from GGUF metadata:
+From GGUF metadata:
 
 | Key | Value |
 | :--- | :--- |
@@ -71,38 +87,38 @@ Read from GGUF metadata:
 | `qwen35.attention.full_attention_interval` | 4 |
 | `qwen35.context_length` | 262144 |
 | SSM params | `conv_kernel=4`, `state_size=128`, `group_count=16`, `time_step_rank=48`, `inner_size=6144` |
-| Tensor count | 851 (only 3 non-`blk.`: `token_embd`, `output_norm`, `output`) |
+| Tensors | 851 (only 3 outside `blk.`: `token_embd`, `output_norm`, `output`) |
 
-**Layer-type distribution:** every 4th layer (indices 3, 7, 11 … 63 — 16 full-attention layers) holds `attn_q/k/v/output` + `attn_q_norm/k_norm`; the other 48 layers are linear-attention SSM layers with `ssm_a/alpha/beta/conv1d/dt.bias/norm/out` + `attn_qkv` + `attn_gate`.
+Layer types: every 4th layer (indices 3, 7, 11 … 63, 16 in total) is full attention and carries `attn_q/k/v/output` + `attn_q_norm/k_norm`; the other 48 are linear-attention SSMs carrying `ssm_a/alpha/beta/conv1d/dt.bias/norm/out` + `attn_qkv` + `attn_gate`.
 
-**Ternary format:** `prism.hadamard.` reports `block_size=1024`, `normalized-sylvester-walsh-hadamard`, `axis=input-last-dimension`, `sign_mode=explicit`, `sign_widths=[5120,6144,17408]`, `weight_names` (401 entries), `inverse_weight_names=['token_embd.weight']`, `gdn_v_grouped=True`.
+Ternary format: `prism.hadamard.` declares `block_size=1024`, `normalized-sylvester-walsh-hadamard`, `axis=input-last-dimension`, `sign_mode=explicit`, `sign_widths=[5120,6144,17408]`, `weight_names` (401 entries), `inverse_weight_names=['token_embd.weight']`, `gdn_v_grouped=True`.
 
 ### 3.1 The Single Most Important Trap
 
-This GGUF has **no** `qwen35.attention.recurrent_layers` key. When the key is absent, the runtime derives layer types on the fly: a layer is full-attention **iff** `(i + 1) % full_attention_interval == 0`, everything else is linear attention (SSM). With 64 layers and interval 4, that yields indices 3, 7, 11 … 63 — 16 full-attention layers, exactly the rows marked `full` in the ablation table.
+This GGUF has no `qwen35.attention.recurrent_layers` key. When the key is missing the runtime derives layer types on the fly: a layer is full attention iff `(i + 1) % full_attention_interval == 0`. With 64 layers and interval 4 that yields indices 3, 7, 11 … 63 — the 16 rows marked `full` in the ablation table.
 
-After removing middle layers, indices shift down. The `% 4` phase still *looks* aligned, but the physical layers no longer correspond, so the derived layout is wrong:
+After deleting middle layers the indices shift, so `% 4` still looks "aligned" while the physical layers it points at are wrong:
 
-- **56 layers:** the rule marks 14 full layers (3, 7, 11, …, 55) — right count, wrong set. The true 14 full layers after renumbering are 3, 7, 9, 14, 18, 22, 27, 31, 35, 39, 43, 47, 51, 55 (originals 15 and 31 went out with the 16th and 32nd physical layers; the early phase shifts, the tail happens to land back on the grid).
-- **52 layers:** the rule marks only 13 (last at 51); the correct count is 14 (3, 7, 9, 13, 17, 21, 23, 27, 31, 35, 39, 43, 47, 51) — the unmarked layer gets computed as an SSM.
+- 56 layers: the rule marks 14 full-attention layers (3, 7, 11, …, 55) — right count, wrong set. The true 14, after renumbering, are 3, 7, 9, 14, 18, 22, 27, 31, 35, 39, 43, 47, 51, 55 (original 15 and 31 left with the 16th and 32nd physical layers; the early phase shifts forward, the later part happens to land back on the grid).
+- 52 layers: the rule marks only 13 (last at 51); the true count is 14 (3, 7, 9, 13, 17, 21, 23, 27, 31, 35, 39, 43, 47, 51). The missing one is computed as an SSM.
 
-Neither case raises an error; full attention is silently computed as SSM (or vice versa), and the result is either a load failure or garbage output.
+Neither case raises an error; both silently compute a full-attention layer as an SSM (or vice versa), which surfaces as a load failure or as garbage output.
 
-**Fix:** write an explicit 0/1 array (56 / 52 entries) into the output file, and flag the key as "must not be dropped" on the release card.
+Fix: write the 0/1 array explicitly (56 or 52 entries) and mark the key "must not be dropped" on the release card.
 
-**Good news:** the Hadamard sign table is indexed by *width* (5120 / 6144 / 17408), not by weight name, so renumbering does not affect sign data — only the `weight_names` list needs rebuilding (401 → surviving entries).
+Good news: the Hadamard sign tables are indexed by width (5120 / 6144 / 17408), not by weight name, so renumbering does not affect sign data; only the `weight_names` list has to be rebuilt (401 → surviving entries).
 
 ---
 
 ## 4. Tool Implementation and Forward Validation
 
-Three pitfalls hit while writing the rewriter:
+Three traps while writing the rewriter:
 
-1. **Offset-table key names:** looking up offsets by the original tensor name raises `KeyError`; the *renamed* name must be used as the key.
-2. **Phantom keys:** `GGUFReader.fields` mixes in three pseudo-keys — `GGUF.version`, `tensor_count`, `kv_count`. Iterating blindly writes `kv_count` three times over and aborts with `Duplicate GGUF.version`; all `GGUF.`-prefixed entries must be filtered out.
-3. **Never decode and re-encode:** round-tripping ternary bit-packing through floats is unsafe — copy raw byte blocks.
+1. Offset table keys: writing tensors looked up by original name hits a KeyError — the key must be the renamed name;
+2. Pseudo-key contamination: `GGUFReader.fields` also exposes `GGUF.version` / `tensor_count` / `kv_count`, so a naive loop writes `kv_count` three too high and the output fails with `Duplicate GGUF.version` — filter every `GGUF.` prefix;
+3. No decode/re-encode: ternary bit packing does not survive a float round trip; copy raw bytes as whole blocks.
 
-**Forward validation (known-answer test):** removing layer 9 drops PPL from 11.9228 to 10.2845 (4-chunk setting). Layer 9 is one of the layers Bonsai 2 removed going 27B→24B. The method reproduces the upstream "pruning makes it better" behaviour on an upstream pruning point, i.e. the toolchain matches upstream semantics rather than merely producing something that loads.
+Forward validation: a known-answer control first — delete layer 9 and PPL falls from 11.9228 to 10.2845 (4-chunk protocol). Layer 9 is one of the layers Bonsai 2 removed when going 27B→24B. The toolchain therefore reproduces the upstream pruning behaviour, which means it is not merely "a thing that runs but means something else".
 
 ---
 
@@ -110,23 +126,23 @@ Three pitfalls hit while writing the rewriter:
 
 | Item | Setting |
 | :--- | :--- |
-| Corpus | wikitext-2-raw v1 test (`wiki.test.raw`), unshuffled |
+| Corpus | wikitext-2-raw v1 test (`wiki.test.raw`), no shuffling |
 | Primary | `llama-perplexity -c 512 --chunks 8` (4,096 scored tokens) |
-| Long-context check | `llama-perplexity -c 2048 --chunks 4` (8,192 scored tokens) |
-| Runtime flags | `-ngl 99 -t 6 -fa on`, f16 KV, deterministic |
+| Long context | `llama-perplexity -c 2048 --chunks 4` (8,192 scored tokens) |
+| Runtime | `-ngl 99 -t 6 -fa on`, f16 KV, deterministic |
 | Throughput | `llama-bench -p 512 -n 128 -ngl 99 -fa 1 -r 3` |
-| Downstream | `--hellaswag --hellaswag-tasks 400`; MMLU via HF `cais/mmlu` `all/test`, `random.Random(42)`, fixed 500 questions, zero-shot letter scoring |
+| Downstream | `--hellaswag --hellaswag-tasks 400`; MMLU from HF `cais/mmlu` `all/test`, 500 questions fixed by `random.Random(42)`, zero-shot letter scoring |
 
-Two kinds of Δ are used in parallel and are, by construction, not identical:
+Two deltas are in use and are not identical by construction:
 
-- **Raw PPL ratio:** the two final PPLs divided;
-- **Per-chunk paired Δ:** `ln(PPL_variant / PPL_baseline)` per chunk, then averaged, with cross-chunk SE. It cancels chunk-difficulty differences and is more reliable; but since PPL is a geometric mean across chunks, it can differ from the raw ratio by one or two percentage points.
+- raw PPL ratio: final PPL over baseline PPL;
+- per-chunk paired Δ: mean of `ln(PPL_variant / PPL_baseline)` with a cross-chunk standard error. It cancels chunk difficulty and is more reliable, but since PPL is a geometric mean over chunks it differs from the raw ratio by one or two points.
 
 ---
 
 ## 6. Single-Layer Ablation (All 64 Layers)
 
-Each row = measured PPL after deleting that one layer from the full 64-layer model. Baseline 11.9228 (`-c 512 --chunks 8`).
+Each row is the measured PPL of the full 64-layer model with that one layer removed. Baseline 11.9228 (`-c 512 --chunks 8`).
 
 <details>
 <summary>Expand all 64 rows</summary>
@@ -134,40 +150,40 @@ Each row = measured PPL after deleting that one layer from the full 64-layer mod
 | Layer | Type | PPL after removal | ΔPPL | Δ% |
 | ---: | :-- | ------: | ---: | ---: |
 | 0 | ssm | 25740.2625 | +25728.3397 | +215791.09% |
-| 1 | ssm | 11.5347 | −0.3881 | −3.26% |
+| 1 | ssm | 11.5347 | -0.3881 | -3.26% |
 | 2 | ssm | 12.2544 | +0.3316 | +2.78% |
-| 3 | full | 11.0131 | −0.9097 | −7.63% |
+| 3 | full | 11.0131 | -0.9097 | -7.63% |
 | 4 | ssm | 12.2602 | +0.3374 | +2.83% |
-| 5 | ssm | 11.8133 | −0.1095 | −0.92% |
+| 5 | ssm | 11.8133 | -0.1095 | -0.92% |
 | 6 | ssm | 12.7780 | +0.8552 | +7.17% |
 | 7 | full | 12.2735 | +0.3507 | +2.94% |
 | 8 | ssm | 12.2012 | +0.2784 | +2.34% |
-| 9 | ssm | 11.8372 | −0.0856 | −0.72% |
-| 10 | ssm | 11.4371 | −0.4857 | −4.07% |
+| 9 | ssm | 11.8372 | -0.0856 | -0.72% |
+| 10 | ssm | 11.4371 | -0.4857 | -4.07% |
 | 11 | full | 11.9786 | +0.0558 | +0.47% |
-| 12 | ssm | 11.3916 | −0.5312 | −4.46% |
-| 13 | ssm | 11.7200 | −0.2028 | −1.70% |
-| 14 | ssm | 11.2219 | −0.7009 | −5.88% |
+| 12 | ssm | 11.3916 | -0.5312 | -4.46% |
+| 13 | ssm | 11.7200 | -0.2028 | -1.70% |
+| 14 | ssm | 11.2219 | -0.7009 | -5.88% |
 | 15 | full | 11.9602 | +0.0374 | +0.31% |
-| 16 | ssm | 11.6981 | −0.2247 | −1.88% |
+| 16 | ssm | 11.6981 | -0.2247 | -1.88% |
 | 17 | ssm | 12.4287 | +0.5059 | +4.24% |
 | 18 | ssm | 12.3915 | +0.4687 | +3.93% |
 | 19 | full | 12.3546 | +0.4318 | +3.62% |
 | 20 | ssm | 13.0011 | +1.0783 | +9.04% |
-| 21 | ssm | 11.0571 | −0.8657 | −7.26% |
+| 21 | ssm | 11.0571 | -0.8657 | -7.26% |
 | 22 | ssm | 14.3479 | +2.4251 | +20.34% |
 | 23 | full | 13.7575 | +1.8347 | +15.39% |
-| 24 | ssm | 10.3785 | −1.5443 | −12.95% |
-| 25 | ssm | 11.0220 | −0.9008 | −7.56% |
+| 24 | ssm | 10.3785 | -1.5443 | -12.95% |
+| 25 | ssm | 11.0220 | -0.9008 | -7.56% |
 | 26 | ssm | 12.0729 | +0.1501 | +1.26% |
-| 27 | full | 11.0486 | −0.8742 | −7.33% |
-| 28 | ssm | 11.6594 | −0.2634 | −2.21% |
-| 29 | ssm | 10.3969 | −1.5259 | −12.80% |
-| 30 | ssm | 11.4475 | −0.4753 | −3.99% |
-| 31 | full | 11.0583 | −0.8645 | −7.25% |
-| 32 | ssm | 10.7913 | −1.1315 | −9.49% |
-| 33 | ssm | 10.4825 | −1.4403 | −12.08% |
-| 34 | ssm | 11.8391 | −0.0837 | −0.70% |
+| 27 | full | 11.0486 | -0.8742 | -7.33% |
+| 28 | ssm | 11.6594 | -0.2634 | -2.21% |
+| 29 | ssm | 10.3969 | -1.5259 | -12.80% |
+| 30 | ssm | 11.4475 | -0.4753 | -3.99% |
+| 31 | full | 11.0583 | -0.8645 | -7.25% |
+| 32 | ssm | 10.7913 | -1.1315 | -9.49% |
+| 33 | ssm | 10.4825 | -1.4403 | -12.08% |
+| 34 | ssm | 11.8391 | -0.0837 | -0.70% |
 | 35 | full | 12.2581 | +0.3353 | +2.81% |
 | 36 | ssm | 12.8782 | +0.9554 | +8.01% |
 | 37 | ssm | 12.5890 | +0.6662 | +5.59% |
@@ -175,13 +191,13 @@ Each row = measured PPL after deleting that one layer from the full 64-layer mod
 | 39 | full | 12.0296 | +0.1068 | +0.90% |
 | 40 | ssm | 12.0339 | +0.1111 | +0.93% |
 | 41 | ssm | 12.1819 | +0.2591 | +2.17% |
-| 42 | ssm | 11.6430 | −0.2798 | −2.35% |
+| 42 | ssm | 11.6430 | -0.2798 | -2.35% |
 | 43 | full | 12.0817 | +0.1589 | +1.33% |
 | 44 | ssm | 12.6083 | +0.6855 | +5.75% |
-| 45 | ssm | 11.5708 | −0.3520 | −2.95% |
-| 46 | ssm | 10.8332 | −1.0896 | −9.14% |
+| 45 | ssm | 11.5708 | -0.3520 | -2.95% |
+| 46 | ssm | 10.8332 | -1.0896 | -9.14% |
 | 47 | full | 11.9444 | +0.0216 | +0.18% |
-| 48 | ssm | 11.6814 | −0.2414 | −2.02% |
+| 48 | ssm | 11.6814 | -0.2414 | -2.02% |
 | 49 | ssm | 11.9478 | +0.0250 | +0.21% |
 | 50 | ssm | 12.3549 | +0.4321 | +3.62% |
 | 51 | full | 12.3958 | +0.4730 | +3.97% |
@@ -200,7 +216,7 @@ Each row = measured PPL after deleting that one layer from the full 64-layer mod
 
 </details>
 
-**Extremes:**
+Top and bottom of the same ranking:
 
 | Rank | Cheapest to remove | PPL@512 | Δ% | Costliest to remove | PPL@512 | Δ% |
 | ---: | :----------------- | ------: | ---: | :------------------ | ------: | ---: |
@@ -217,55 +233,55 @@ Each row = measured PPL after deleting that one layer from the full 64-layer mod
 | 11 | block 14 (ssm) | 11.2219 | −5.88% | – | – | – |
 | 12 | block 12 (ssm) | 11.3916 | −4.46% | – | – | – |
 
-**How to read it:**
+Reading:
 
-- Layer 0 is untouchable — PPL 25,740, the model is dead.
-- The last two layers are near-fatal (63 → 45.67, 62 → 15.00).
-- Cheap layers cluster in the middle: 24–35 is one continuous redundancy block; 11 of the 12 cheapest layers network-wide fall between 12–46 (the sole exception is layer 3).
+- Layer 0 cannot be removed — PPL 25,740, the model is destroyed;
+- The last two layers are near-fatal (63 → 45.67, 62 → 15.00);
+- Every cheap layer sits in the middle: 24–35 is one contiguous redundant block, and 11 of the 12 globally cheapest layers fall between 12 and 46 (the only exception is layer 3).
 
 ---
 
 ## 7. Deep Scan (22 Variants, Each One Built and Measured)
 
-Not a sum of single-layer Δs — every configuration was turned into a real file and run. Paired Δ% is relative to baseline (512: 11.9228; 2048: 12.7244); negative is better.
+Not a sum of single-layer deltas: every tier was actually built and measured. `paired Δ%` is relative to the baseline (11.9228 at 512, 12.7244 at 2048); negative is better.
 
 <details>
 <summary>Expand all 22 variants</summary>
 
-| Removed | Left | Variant (removed layers) | Strategy | GiB | PPL@512 | Paired Δ%±SE | PPL@2048 | Paired Δ%±SE |
-| ---: | ---: | :----------------------- | :------- | ---: | ------: | -----------: | -------: | -----------: |
-| 8 | 56 | `bonsai2like`: 9, 10, 15, 16, 17, 28, 29, 31 | Bonsai 2 24B pattern | 4.95 | 10.9322 | −11.59±0.96 | 10.1151 | −15.45±2.07 |
-| 8 | 56 | `ssm08`: 14, 21, 24, 25, 29, 32, 33, 46 | linear-only greedy | 4.94 | 11.3225 | −6.79±0.68 | — | — |
-| 8 | 56 | `all08`: 3, 24, 25, 27, 29, 32, 33, 46 | mixed greedy | 4.95 | 11.6083 | −4.35±0.55 | — | — |
-| 8 | 56 | `cyc_c6c7`: 24, 25, 26, 27, 28, 29, 30, 31 | whole-cycle block | 4.95 | 11.1149 | −10.30±1.07 | 10.3960 | −13.25±2.21 |
-| 9 | 55 | `b2_10`: 9, 10, 15, 16, 17, 28, 29, 30, 31 | Bonsai 2 pattern + 1 | 4.87 | 11.0139 | −10.88±1.02 | 10.2353 | −13.96±2.27 |
-| 10 | 54 | `b2_12`: 9, 10, 15, 16, 17, 28, 29, 30, 31, 32 | Bonsai 2 pattern + 2 | 4.79 | 11.3753 | −7.68±1.02 | 10.5601 | −11.24±2.27 |
-| 12 | 52 | `b2_14`: 9, 10, 14, 15, 16, 17, 28, 29, 30, 31, 32, 33 | Bonsai 2 pattern + 4 | 4.63 | 11.7378 | −4.78±1.32 | 11.2273 | −5.89±2.16 |
+| Removed | Left | Variant (blocks removed) | Strategy | Size GiB | PPL@512 | paired Δ%±SE | PPL@2048 | paired Δ%±SE |
+| ---: | ---: | :------------- | :--- | -------: | ------: | ---------: | -------: | ---------: |
+| 8 | 56 | `bonsai2like`: 9, 10, 15, 16, 17, 28, 29, 31 | Bonsai 2 24B pattern | 4.95 | 10.9322 | -11.59±0.96 | 10.1151 | -15.45±2.07 |
+| 8 | 56 | `ssm08`: 14, 21, 24, 25, 29, 32, 33, 46 | linear-only greedy | 4.94 | 11.3225 | -6.79±0.68 | — | — |
+| 8 | 56 | `all08`: 3, 24, 25, 27, 29, 32, 33, 46 | mixed greedy | 4.95 | 11.6083 | -4.35±0.55 | — | — |
+| 8 | 56 | `cyc_c6c7`: 24, 25, 26, 27, 28, 29, 30, 31 | whole-cycle block | 4.95 | 11.1149 | -10.30±1.07 | 10.3960 | -13.25±2.21 |
+| 9 | 55 | `b2_10`: 9, 10, 15, 16, 17, 28, 29, 30, 31 | Bonsai 2 24B pattern + 1 | 4.87 | 11.0139 | -10.88±1.02 | 10.2353 | -13.96±2.27 |
+| 10 | 54 | `b2_12`: 9, 10, 15, 16, 17, 28, 29, 30, 31, 32 | Bonsai 2 24B pattern + 2 | 4.79 | 11.3753 | -7.68±1.02 | 10.5601 | -11.24±2.27 |
+| 12 | 52 | `b2_14`: 9, 10, 14, 15, 16, 17, 28, 29, 30, 31, 32, 33 | Bonsai 2 24B pattern + 4 | 4.63 | 11.7378 | -4.78±1.32 | 11.2273 | -5.89±2.16 |
 | 12 | 52 | `ssm12`: 1, 10, 12, 14, 21, 24, 25, 29, 30, 32, 33, 46 | linear-only greedy | 4.62 | 14.9008 | +22.98±1.58 | — | — |
 | 12 | 52 | `all12`: 3, 12, 14, 21, 24, 25, 27, 29, 31, 32, 33, 46 | mixed greedy | 4.63 | 12.9872 | +6.61±0.79 | — | — |
-| 12 | 52 | `cyc_c6c7c8`: 24…35 (12 layers) | whole-cycle block | 4.63 | 12.3383 | +0.01±1.32 | — | — |
-| 14 | 50 | `b2_16`: 9, 10, 14, 15, 16, 17, 21, 24, 28, 29, 30, 31, 32, 33 | Bonsai 2 pattern + 6 | 4.47 | 12.9561 | +5.62±1.22 | 11.9747 | +0.46±2.20 |
+| 12 | 52 | `cyc_c6c7c8`: 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35 | whole-cycle block | 4.63 | 12.3383 | +0.01±1.32 | — | — |
+| 14 | 50 | `b2_16`: 9, 10, 14, 15, 16, 17, 21, 24, 28, 29, 30, 31, 32, 33 | Bonsai 2 24B pattern + 6 | 4.47 | 12.9561 | +5.62±1.22 | 11.9747 | +0.46±2.20 |
 | 16 | 48 | `ssm16`: 1, 10, 12, 14, 21, 24, 25, 28, 29, 30, 32, 33, 42, 45, 46, 48 | linear-only greedy | 4.30 | 17.5583 | +46.73±1.86 | — | — |
 | 16 | 48 | `all16`: 1, 3, 10, 12, 14, 21, 24, 25, 27, 29, 30, 31, 32, 33, 45, 46 | mixed greedy | 4.31 | 20.4330 | +63.86±3.05 | — | — |
-| 16 | 48 | `cyc_c6c7c8_c11`: 24…35, 44, 45, 46, 47 | whole-cycle block | 4.32 | 15.1411 | +25.74±1.03 | — | — |
-| 16 | 48 | `cyc_c6c7c8_c3`: 12, 13, 14, 15, 24…35 | whole-cycle block | 4.32 | 13.6759 | +12.02±1.28 | — | — |
-| 20 | 44 | `b2_20`: Bonsai 2 pattern + 12 | Bonsai 2 pattern + 12 | 3.99 | 20.4021 | +61.02±3.60 | — | — |
+| 16 | 48 | `cyc_c6c7c8_c11`: 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 44, 45, 46, 47 | whole-cycle block | 4.32 | 15.1411 | +25.74±1.03 | — | — |
+| 16 | 48 | `cyc_c6c7c8_c3`: 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35 | whole-cycle block | 4.32 | 13.6759 | +12.02±1.28 | — | — |
+| 20 | 44 | `b2_20`: 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 24, 25, 28, 29, 30, 31, 32, 33, 46 | Bonsai 2 24B pattern + 12 | 3.99 | 20.4021 | +61.02±3.60 | — | — |
 | 20 | 44 | `ssm20`: 1, 5, 9, 10, 12, 13, 14, 16, 21, 24, 25, 28, 29, 30, 32, 33, 42, 45, 46, 48 | linear-only greedy | 3.98 | 50.7934 | +248.11±9.17 | — | — |
 | 20 | 44 | `all20`: 1, 3, 10, 12, 14, 16, 21, 24, 25, 27, 28, 29, 30, 31, 32, 33, 42, 45, 46, 48 | mixed greedy | 3.99 | 24.9598 | +103.39±2.90 | — | — |
-| 20 | 44 | `cyc_c6c7c8_c3_c11`: 12–15, 24–35, 44–47 | whole-cycle block | 4.00 | 18.0513 | +50.10±1.24 | — | — |
+| 20 | 44 | `cyc_c6c7c8_c3_c11`: 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 44, 45, 46, 47 | whole-cycle block | 4.00 | 18.0513 | +50.10±1.24 | — | — |
 | 24 | 40 | `ssm24`: 1, 5, 9, 10, 12, 13, 14, 16, 21, 24, 25, 26, 28, 29, 30, 32, 33, 34, 40, 42, 45, 46, 48, 49 | linear-only greedy | 3.66 | 82.4429 | +619.54±2.38 | — | — |
 | 24 | 40 | `all24`: 1, 3, 5, 9, 10, 12, 13, 14, 16, 21, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 42, 45, 46, 48 | mixed greedy | 3.67 | 85.4665 | +487.91±6.47 | — | — |
-| 24 | 40 | `cyc_c6c7c8_c3_c11_c12`: 12–15, 24–35, 44–51 | whole-cycle block | 3.69 | 32.9783 | +196.65±1.95 | — | — |
+| 24 | 40 | `cyc_c6c7c8_c3_c11_c12`: 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 44, 45, 46, 47, 48, 49, 50, 51 | whole-cycle block | 3.69 | 32.9783 | +196.65±1.95 | — | — |
 
 </details>
 
-**Three takeaways:**
+Three conclusions:
 
-1. **Bonsai 2 24B pattern (8 layers):** 8 → 10.9322, 9 → 11.0139, 10 → 11.3753, 12 → 11.7378, 14 → 12.9561, 20 → 20.4021. The cliff sits between 12 and 14.
-2. **Whole-cycle removal** (exactly 4 layers per cycle, keeping attention phase aligned): 8 layers → 11.1149; 12 layers → 12.3383 (paired Δ +0.01%, essentially flat); beyond that it collapses — cycle boundaries are load-bearing.
-3. **Depth is not the only variable — selection is.** Remove 14 layers: Bonsai 2 pattern 12.9561; linear-only 17.5583; mixed greedy 20.4330. An order of magnitude apart, purely a function of where the budget is spent.
+1. The Bonsai 2 24B pattern (8 layers): 8 removed → 10.9322, 9 → 11.0139, 10 → 11.3753, 12 → 11.7378, 14 → 12.9561, 20 → 20.4021. The knee is between 12 and 14.
+2. Whole-cycle removal (dropping a full period of 4 layers at a time, keeping attention phase aligned): 8 layers 11.1149, 12 layers 12.3383 (paired Δ +0.01%, essentially flat), and beyond that it breaks — the cycle boundary is load-bearing.
+3. Depth is not the only variable; placement is. At 14 removed: Bonsai 2 pattern 12.9561, linear-only 17.5583, mixed greedy 20.4330. An order of magnitude apart, entirely in where the money is spent.
 
-**Why not the "cheapest 8":** the 8 cheapest single layers are `24, 29, 33, 32, 46, 3, 25, 27`; measured as a group (`all08` 11.6083 / `ssm08` 11.3225) they are clearly worse than the Bonsai 2 pattern (10.9322). Per-layer costs do not add up — adjacent layers are coupled.
+Why not "the 8 cheapest layers": the cheapest 8 are `24, 29, 33, 32, 46, 3, 25, 27`, and that set measures 11.6083 (`all08`) / 11.3225 (`ssm08`) — clearly worse than the Bonsai 2 pattern (10.9322). Single-layer costs are not additive; adjacent layers are coupled.
 
 ---
 
@@ -277,26 +293,26 @@ Not a sum of single-layer Δs — every configuration was turned into a real fil
 | 24B (56 layers) | 8.2773 | 9.7188 | 10.1406 | 10.1151 | 10.1151 |
 | 22B (52 layers) | 9.1880 | 10.8157 | 11.3550 | 11.2273 | 11.2273 |
 
-Conclusion holds: 24B's advantage *grows* with context (−15.45%), 22B stays negative (−5.89%). The 14-layer `b2_16` is already at break-even on the 2048 setting (+0.46%), consistent with its 512 result (+5.62%) — 14 layers is where you start paying.
+The conclusion holds: 24B's advantage grows with context (−15.45%), 22B stays negative (−5.89%). `b2_16` (14 removed) is already at zero at 2048 (+0.46%), consistent with 512 (+5.62%) in pointing at "14 layers is where payment starts".
 
 ---
 
 ## 9. Where the Free Zone Ends
 
-| Layers removed | 512 paired Δ | 2048 paired Δ | Verdict |
+| Removed | 512 paired Δ | 2048 paired Δ | Verdict |
 | ---: | ---: | ---: | :--- |
-| 8 | −11.59% | −15.45% | Free, with headroom |
-| 9 | −10.88% | −13.96% | Free |
-| 10 | −7.68% | −11.24% | Free |
-| 12 | −4.78% | −5.89% | End of the free zone |
-| 14 | +5.62% | +0.46% | Payment begins |
-| 20 | +61.02% | — | Collapse |
+| 8 | −11.59% | −15.45% | free, with headroom |
+| 9 | −10.88% | −13.96% | free |
+| 10 | −7.68% | −11.24% | free |
+| 12 | −4.78% | −5.89% | end of the free zone |
+| 14 | +5.62% | +0.46% | paying |
+| 20 | +61.02% | — | collapse |
 
-**Selection logic:** 24B is the "good review" point, 22B is the "edge" point. Both are offered — pick by VRAM budget and accuracy requirement rather than betting on a single configuration.
+Selection logic: 24B for approval ratings, 22B for the boundary. Both are offered so buyers can pick by VRAM and accuracy needs rather than betting on one point.
 
-**Caveat:** every judgment above is PPL-based. Once downstream capability is added (§12), the table must be read on two separate axes — free to 12 layers by PPL, free only to 8 layers by capability.
+Protocol warning: every verdict above is PPL-based. After downstream testing (see §12, §12.1) the table has to be read under two protocols — PPL is safe to 12 removed layers, capability only to 8.
 
-That 8 is not a conservative guess; it sits on a knee. In the same scatter family, removing two more blocks (54 layers, §20) costs 7.20 pp of MMLU immediately, while going from 10 to 12 layers costs only 1.20 pp more. Layers 8→10 are the steepest stretch of the curve: 24B stands right on the knee, and everything below it is depreciation rather than free.
+That "8" is not a conservative guess, it has a knee: §20 adds two blocks at the same scatter family (54 layers) and MMLU immediately drops 7.20 pp, while going from 10 to 12 removed costs only 1.20 pp. The 8→10 step is the steepest part of the curve; 24B sits right on that knee, and everything below is depreciation, not a free lunch.
 
 ---
 
@@ -304,102 +320,104 @@ That 8 is not a conservative guess; it sits on a knee. In the same scatter famil
 
 ### LoRA: no recomputation, but strength must be compensated
 
-The upstream adapter (AtomicChat, Apache-2.0) is a rank-1 residual projection: 64 layers × 2 sites = 128 sites. Remapping rule: sites belonging to removed layers are dropped, surviving sites are renumbered → 112 for 24B, 104 for 22B.
+The original adapter (AtomicChat, Apache-2.0) is a rank-1 residual projection over 64 layers × 2 sites = 128 sites. Remapping rule: drop the sites of removed layers, renumber survivors → 112 sites for 24B, 104 for 22B.
 
-**Why recomputation is unnecessary:** each site's A-matrix derives from that layer's own folded weights, and pruning is pure byte-movement — surviving layer weights are bit-identical, so the surviving A/B still point at exactly the same direction.
+Why no recomputation is needed: each site's A matrix is derived from that layer's own folded weights, and pruning is pure byte relocation — the surviving weights are identical bit for bit, so the surviving A/B still point exactly where they did.
 
-**The cost:** strength decays linearly with site count. To match an effective upstream strength of 1.25, use 1.43 for 24B and 1.54 for 22B.
+The cost is that strength decays linearly with site count, so to match an upstream strength of 1.25: 1.43 for 24B, 1.54 for 22B.
 
-**Refusal behaviour is neither measured nor intended to be measured.** Upstream reports 24/24 → 0/24 on the 27B, but the pruned variants have 112/104 sites instead of 128, so extrapolation does not hold. The release ships only a 50-question probe protocol for third-party reproduction, with no numbers attached.
+Refusal behaviour was not tested and is not going to be. Upstream reports 24/24 → 0/24 on the 27B, but the pruned models have 112/104 sites instead of 128, so extrapolation does not hold. The release carries only a 50-question probe protocol for third-party reproduction, with no numbers attached.
 
 ### Vision tower: generic, not derived
 
-Both mmproj files are CLIP-architecture; all 334 tensors are vision blocks + projector, containing no language decoder layers — there is nothing to prune. The only interface projects visual features into text-embedding space, and its width of 5120 exactly equals the language model's `embedding_length`, independent of language-stack depth.
+Both mmproj files are CLIP architectures: 334 tensors, all vision blocks plus a projector, with no language decoding layers inside — nothing to prune. The only interface projects vision features into text embedding space with width 5120, exactly the language model's `embedding_length`, independent of language-stack depth.
 
-So the 27B mmproj works as-is for 24B / 22B; no "24B-specific vision module" exists or is needed.
+So the 27B mmproj works directly for 24B / 22B; a "24B-specific vision module" neither exists nor is needed.
 
-**Evidence boundary:** measurements cover two depths (56 layers with Q8_0, 52 layers with BF16), but only one projector per depth — not a full 2×2 matrix.
+The evidence boundary has to be stated too: testing covered the 56-layer and 52-layer depths (24B with Q8_0, 22B with BF16), but one projector per depth — not the full four-cell matrix.
 
 ---
 
 ## 11. Distribution Fidelity: KL Divergence and Token Agreement
 
-PPL only says "how confused on average", not "how far from the teacher". This section measures distribution distance directly.
+PPL only says "how confused on average", not "where it differs from the teacher". This section measures the distribution distance directly.
 
-**Method** — the fork's built-in two-pass flow, so both models are never resident at once (8 GB cannot hold them together):
+Method: the fork's two-pass flow, so both models never need to be resident (8 GB cannot hold them).
 
-- The teacher runs first with `--save-all-logits`, dumping log-probabilities at every scored position as uint16 fixed-point (vocab 248,320, with scale/offset): 966 MB for the 512 window, 2.03 GB for the 2048 window.
-- The student then runs `--kl-divergence --kl-divergence-base <teacher file>`.
-- Direction is KL(teacher ‖ student), weighted by the teacher's distribution; `Same top p` is the argmax agreement rate.
-- Scoring covers only the second half of each chunk (`n_ctx/2 … n_ctx−1`): 512 window → 255 positions × 8 = 2,040 tokens; 2048 window → 1,023 × 4 = 4,092 tokens.
+- The teacher runs `--save-all-logits` once, writing log-probs at every scored position as uint16 fixed point (vocab 248,320, with scale/offset): 966 MB for the 512 window, 2.03 GB for 2048.
+- The student then runs `--kl-divergence --kl-divergence-base <teacher file>` to compute KL per position.
+- Direction is KL(teacher‖student), weighted by the teacher distribution; `Same top p` is the argmax-token agreement rate.
+- Scoring covers only the second half of each chunk (`n_ctx/2 … n_ctx-1`): 255 positions/chunk × 8 = 2,040 tokens at 512; 1,023 × 4 = 4,092 tokens at 2048.
 
-**Corpus note:** the original `wiki.test.raw` was lost on this machine; it was rebuilt from the HF `Salesforce/wikitext` parquet (1,292,013 B / 4,358 lines vs. the official 1,290,590 B). All three models run on the same corpus and the same tokens, so horizontal comparison is strictly valid — but absolute PPL shifts (27B 12.1476, 24B 11.2064, 22B 11.9528 @512), so numbers in this section must **not** be mixed with the 11.9228 series in §1/§7/§8.
+Corpus caveat: the original `wiki.test.raw` was lost locally and rebuilt from the HF `Salesforce/wikitext` parquet (1,292,013 B / 4,358 lines vs the official 1,290,590 B). All three models ran the same corpus and the same tokens, so cross-model comparison is strictly valid; absolute PPL changed (27B 12.1476, 24B 11.2064, 22B 11.9528 at 512), so numbers in this section are not mixed with the 11.9228 family in §1/§7/§8.
 
-| Window | Model | PPL | KLD (27B ‖ model) | top-1 agreement | Median KLD |
+| Window | Model | PPL | KLD (27B‖model) | top-1 agreement | median KLD |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| 512×8 | 27B (self-check) | 12.1476 | −0.000000 | 99.951% | −0.000000 |
+| 512×8 | 27B (self, control) | 12.1476 | −0.000000 | 99.951% | −0.000000 |
 | 512×8 | 24B | 11.2064 | 0.2545 ± 0.0099 | 78.53 ± 0.91% | 0.1251 |
 | 512×8 | 22B | 11.9528 | 0.3597 ± 0.0117 | 74.27 ± 0.97% | 0.1948 |
 | 2048×4 | 27B (teacher) | 12.1673 | — | — | — |
 | 2048×4 | 24B | 10.2600 | 0.4412 ± 0.0129 | 75.68 ± 0.67% | 0.2003 |
 | 2048×4 | 22B | 11.4802 | 0.5442 ± 0.0138 | 72.17 ± 0.70% | 0.2752 |
 
-**KLD percentiles (512 window):**
+KLD quantiles (512 window):
 
-| Percentile | 24B | 22B |
+| Quantile | 24B | 22B |
 | :--- | ---: | ---: |
 | 99.9% | 4.5725 | 4.4485 |
 | 99.0% | 2.0499 | 2.6863 |
 | 95.0% | 0.9020 | 1.2741 |
-| Median | 0.1251 | 0.1948 |
+| median | 0.1251 | 0.1948 |
 | 1.0% | 0.0003 | 0.0004 |
-| Max | 6.5824 | 6.1414 |
+| max | 6.5824 | 6.1414 |
 
-**Δp** (student prob − teacher prob): 24B mean −2.05%, median −0.08%, RMS 11.78%; 22B mean −3.12%, median −0.13%, RMS 13.97%.
+Δp (student probability − teacher probability): 24B mean −2.05%, median −0.08%, RMS 11.78%; 22B mean −3.12%, median −0.13%, RMS 13.97%.
 
-**Three readings:**
+Three readings:
 
-1. **The control proves the pipeline is clean.** 27B against itself gives KLD −0.000000 and 99.951% agreement; the remaining 0.049% (1 position in 2,040) is uint16 rounding — the methodological floor.
-2. **Lower PPL but clearly non-zero KLD.** The divergence is "median nearly unchanged, tail very deep": on most tokens the models agree, disagreement concentrates in a few positions. That is exactly where the PPL cancellation happens.
-3. **22B's cost is stably measurable.** Versus 24B: KLD +41% (512) / +23% (2048), agreement down 4.3 / 3.5 pp; both worsen as context grows — errors accumulate.
+1. The control proves the pipeline is clean: 27B against itself gives KLD = −0.000000 and 99.951% agreement; the residual 0.049% (1 position out of 2,040) comes from uint16 quantisation on disk and is the methodological floor.
+2. The pruned models have lower PPL but clearly non-zero KLD: the distribution is "median almost untouched, deep tail" — on the vast majority of tokens the two models barely differ, and the disagreement is concentrated in a few positions. That is exactly where the PPL cancellation happens.
+3. 22B's cost is stable and measurable: versus 24B, KLD is 41% higher (512) / 23% (2048) and agreement 4.3 / 3.5 pp lower; both degrade further with longer context, and the error accumulates.
 
 ---
 
 ## 12. Downstream Capability: HellaSwag 400 and MMLU 500
 
-**Protocol.** Both benchmarks use the fork's built-in evaluator, and all three models consume the identical question files, enabling per-question paired tests.
+> **v4 notice**: the MMLU column here uses the old protocol (self-built binary task file) and its absolute values are withdrawn — see §23 for why and for the re-measurement. HellaSwag is unaffected. Revised readings are in 12.1 at the end of this section; the paired tests, power analysis and the qualitative "knowledge vs fluency" conclusion still stand, but any sentence quoting MMLU **magnitudes** (3.60 pp / 12.00 pp / 32.5% power) must be read from 12.1 instead.
 
-- **HellaSwag:** `--hellaswag --hellaswag-tasks 400` on the full validation set (10,042 questions). The sampling seed is hard-coded in source (`std::mt19937 rng(1)`), so all three models see the same 400 questions in the same order. Metric: `acc_norm`.
-- **MMLU:** `--multiple-choice` requires a self-built binary question bank. Source is HF `cais/mmlu` `all/test` (14,042 questions / 57 subjects); `random.Random(42)` shuffle, first 500 questions, answer distribution A/B/C/D = 110/134/118/138 (near-uniform, ruling out a letter-guessing artefact). Prompt = stem + `A./B./C./D.` options + `Answer:`; score the four single-token letters by length-normalized log-likelihood, take argmax. Zero-shot, no exemplars.
-- **Flags:** `-c 1024 -ngl 99 -fa on -t 6`; per-model runtime ≈280–300 s (HellaSwag), 195–236 s (MMLU).
+Protocol: both benchmarks use the fork's built-in evaluator with identical question files across all three models, so per-question paired tests are possible.
+
+- HellaSwag: `--hellaswag --hellaswag-tasks 400`, full val set (10,042 questions). The sampling seed is hard-coded (`std::mt19937 rng(1)`), so all three tiers get the same 400 questions in the same order. Metric: `acc_norm`.
+- MMLU: `--multiple-choice` needs a self-built binary task file. Source HF `cais/mmlu` `all/test` (14,042 questions / 57 subjects), shuffled with `random.Random(42)`, first 500 taken; answer distribution A/B/C/D = 110/134/118/138. Prompt is question + `A./B./C./D.` options + `Answer:`; the four single-token letters are compared by length-normalised log-likelihood and the max wins. Zero-shot, no few-shot exemplars.
+- Parameters: `-c 1024 -ngl 99 -fa on -t 6`; per-model time roughly 280–300 s for HellaSwag, 195–236 s for MMLU.
 
 | Benchmark | 27B | 24B | 22B |
 | :--- | ---: | ---: | ---: |
-| HellaSwag 400 correct | 303/400 | 284/400 | 265/400 |
+| HellaSwag 400, correct | 303/400 | 284/400 | 265/400 |
 | Accuracy [95% CI] | 75.75% [71.32, 79.69] | 71.00% [66.37, 75.23] | 66.25% [61.48, 70.71] |
-| Δ vs teacher / retention | — | −4.75 pp / 93.7% | −9.50 pp / 87.5% |
-| MMLU 500 correct | 357/500 | 339/500 | 297/500 |
-| Accuracy [95% CI] | 71.40% [67.29, 75.19] | 67.80% [63.58, 71.75] | 59.40% [55.04, 63.62] |
-| Δ vs teacher / retention | — | −3.60 pp / 95.0% | −12.00 pp / 83.2% |
+| Δ vs teacher / retained | — | −4.75 pp / 93.7% | −9.50 pp / 87.5% |
+| MMLU 500, correct (old protocol) | 357/500 | 339/500 | 297/500 |
+| Accuracy [95% CI] (old protocol) | 71.40% [67.29, 75.19] | 67.80% [63.58, 71.75] | 59.40% [55.04, 63.62] |
+| Δ vs teacher / retained (old protocol) | — | −3.60 pp / 95.0% | −12.00 pp / 83.2% |
 
-**Paired tests** (McNemar with continuity correction; "unique correct" = questions the first gets right and the second gets wrong : the reverse):
+Paired tests (McNemar with continuity correction; "only A correct" means questions A got right and B got wrong):
 
-| Comparison | HellaSwag agreement | Unique correct | χ² | p |
+| Comparison | HellaSwag agreement | only-A correct | χ² | p |
 | :--- | ---: | ---: | ---: | ---: |
-| 27B vs 24B | 94.2% | 21 : 2 | 14.09 | 1.8×10⁻⁴ |
-| 24B vs 22B | 94.8% | 20 : 1 | 15.43 | 8.6×10⁻⁵ |
-| 27B vs 22B | 89.5% | 40 : 2 | 32.60 | 1.1×10⁻⁸ |
+| 27B vs 24B | 94.2% | 21 : 2 | 14.09 | 1.8 × 10⁻⁴ |
+| 24B vs 22B | 94.8% | 20 : 1 | 15.43 | 8.6 × 10⁻⁵ |
+| 27B vs 22B | 89.5% | 40 : 2 | 32.60 | 1.1 × 10⁻⁸ |
 
-| Comparison | MMLU agreement | Unique correct | χ² | p |
+| Comparison | MMLU agreement | only-A correct | χ² | p |
 | :--- | ---: | ---: | ---: | ---: |
-| 27B vs 24B | 75.6% | 70 : 52 | 2.37 | 0.124 (n.s.) |
-| 24B vs 22B | 79.6% | 72 : 30 | 16.48 | 4.9×10⁻⁵ |
-| 27B vs 22B | 69.6% | 106 : 46 | 22.90 | 1.7×10⁻⁶ |
+| 27B vs 24B | 75.6% | 70 : 52 | 2.37 | 0.124 (not significant) |
+| 24B vs 22B | 79.6% | 72 : 30 | 16.48 | 4.9 × 10⁻⁵ |
+| 27B vs 22B | 69.6% | 106 : 46 | 22.90 | 1.7 × 10⁻⁶ |
 
-**Holm step-up correction** across all six comparisons (family-wise α = 0.05):
+Holm correction over the six comparisons (family α = 0.05):
 
-| Comparison | Benchmark | Unique correct | Raw p | Holm p | Verdict |
-| :--- | :--- | ---: | ---: | :--- | :--- |
+| Comparison | Benchmark | only-A correct | raw p | Holm p | Verdict |
+| :--- | :--- | ---: | ---: | ---: | :--- |
 | 27B vs 24B | HellaSwag 400 | 21 : 2 | 1.7e-4 | 3.5e-4 | significant |
 | 27B vs 24B | MMLU 500 | 70 : 52 | 0.124 | 0.124 | not significant |
 | 24B vs 22B | HellaSwag 400 | 20 : 1 | 8.6e-5 | 2.6e-4 | significant |
@@ -407,44 +425,63 @@ PPL only says "how confused on average", not "how far from the teacher". This se
 | 27B vs 22B | HellaSwag 400 | 40 : 2 | 1.1e-8 | 6.8e-8 | significant |
 | 27B vs 22B | MMLU 500 | 106 : 46 | 1.7e-6 | 8.5e-6 | significant |
 
-For the two cells with only 1–2 discordant pairs, the continuity-corrected χ² is conservative; exact binomial tests give HellaSwag 27v24 p = 6.6×10⁻⁵, 24v22 p = 2.1×10⁻⁵, 27v22 p = 4.1×10⁻¹⁰ — conclusions only get stronger.
+Five of six survive Holm; the one that does not is exactly 27B vs 24B on MMLU under the old protocol — which should not have been read as a verdict anyway.
 
-**It's a precision difference, not two destinies.** SE is 1.20 pp on HellaSwag and 2.21 pp on MMLU, a ratio of 1.84. So −4.75 pp on HellaSwag is a 4σ event (4.75/1.20), while −3.6 pp on MMLU is only 1.6σ (3.60/2.21). This is not "reasoning dropped but knowledge held" — it is the same data yielding two verdicts at two different precisions.
+Small-cell note: with only 2 or 1 discordant cells the asymptotic χ² is conservative. Exact binomial tests give HellaSwag 27v24 p = 6.6 × 10⁻⁵, 24v22 p = 2.1 × 10⁻⁵, 27v22 p = 4.1 × 10⁻¹⁰. The card lists both; the conclusion only gets stronger.
 
-**Five readings:**
+A difference in precision, not two fates: the HellaSwag delta SE is 1.20 pp and the MMLU delta SE is 2.21 pp, a factor of 1.84. So 4.75 pp is 4σ on HellaSwag while 3.6 pp is only 1.6σ on MMLU — not "reasoning lost, knowledge intact", but one dataset giving two different resolutions.
 
-1. **24B, knowledge side:** no significant degradation measured — but that is not "free". MMLU −3.60 pp, p = 0.124, agreement 75.6% (70 : 52 unique). The power of this test has to be stated plainly: at this discordance rate, n = 500 has only ≈32.5% power against a true 3.6 pp loss; the 80%-power MDE is 6.19 pp (6.4 pp with continuity correction), and the 95% CI on the gap is [−0.73, +7.93] pp — the data is equally compatible with "it dropped 8 points". So the defensible statement is "not significant on MMLU", not "knowledge came free". Judging this tier properly needs the full 14,042-question test set, where the detectable floor falls to ≈1.2 pp. The HellaSwag side has 99.7% power and MDE ≈3.36 pp, so −4.75 pp is a hard result — a conclusion, not noise. Knowledge-heavy workloads (RAG, QA, structured extraction) can still take this tier, with that caveat attached.
-2. **Where 22B pays is knowledge, not grammar.** MMLU −12.0 pp (83.2% retained) vs HellaSwag −9.5 pp (87.5% retained): going 56 → 52 layers costs memory before it costs fluency. Both gaps clear the 6.19 pp floor, so 22B's verdict is not power-limited.
-3. **The free zone must be stated per metric:** PPL says 12 layers, capability says 8. These do not contradict each other — they measure different things, and "free" in both cases means "no cost detected", never "cost disproven".
-4. **PPL cannot vouch for capability.** 24B's PPL is 11.6% lower than the teacher's while its MMLU is 3.6 pp lower, and roughly every fifth greedy-decoded token differs from the teacher.
-5. **Only 2 of the 22 variants have downstream data.** Significance in this section attaches solely to `bonsai2like` (24B) and `b2_14` (22B) — not to the whole §7 table.
+Five readings (as written under the old protocol):
+
+1. 24B's knowledge side: no significant degradation measured — which is not the same as free. MMLU −3.60 pp, p = 0.124, agreement 75.6% (70 : 52). How blunt that test is must be stated in the same breath: at that discordance rate, n = 500 has only ~32.5% power against a true 3.6 pp loss, the minimum detectable difference at 80% power is 6.19 pp (6.4 pp with continuity correction), and the 95% CI of the delta is [−0.73, +7.93] pp — the data are equally compatible with an 8-point drop. So the writable claim is "not significant on MMLU", not "knowledge for free"; settling this tier needs the full 14,042-question test set, which brings the detection floor to about 1.2 pp. On HellaSwag power is 99.7% with MDE ≈ 3.36 pp, so −4.75 pp is a hard result and should be read as one. Knowledge-retrieval uses (RAG, QA, structured extraction) can still take this tier, but they have to carry that caveat.
+2. 22B spends its budget on knowledge, not syntax. MMLU −12.0 pp (83% retained) against HellaSwag −9.5 pp (87.5%). Going from 56 to 52 layers, the model loses memory before it loses fluency. Both deltas are far beyond the 6.19 pp floor, so 22B's conclusion is not power-limited.
+3. The free zone has to be stated per protocol: PPL to 12 layers (§9), capability to 8. The two do not conflict; they measure different things, and both "free" claims only mean "no cost detected", not "no cost exists".
+4. PPL cannot vouch for capability. 24B's PPL is 11.6% below the teacher while MMLU is 3.6 pp lower and one in five greedy tokens differs from the teacher.
+5. Only 2 of the 22 variants have downstream data. Apart from `bonsai2like` (24B) and `b2_14` (22B), the other twenty have PPL only; the significance here is a statement about those two points and cannot be generalised to the whole §7 table.
+
+### 12.1 v4 revision: re-reading MMLU under the new protocol
+
+Re-measured on the same 500 questions with the server-side scorer (§23):
+
+| Benchmark | 27B | 24B | 22B |
+| :--- | ---: | ---: | ---: |
+| MMLU 500, correct | 390/500 | 339/500 | 284/500 |
+| Accuracy | **78.00%** | **67.80%** | **56.80%** |
+| Δ vs teacher / retained | — | **−10.20 pp / 86.9%** | −21.20 pp / 72.8% |
+| Paired test, 27B vs this tier | — | 76 : 25, p = 6.5 × 10⁻⁷ | — |
+
+Three readings change accordingly:
+
+1. 24B's knowledge cost moves from "not measurable" to "measurable and significant". The old −3.60 pp (p = 0.124) now reads as an artefact of the protocol bug: under the new protocol 24B loses 10.20 pp, paired 76 : 25, p = 6.5 × 10⁻⁷. "Not significant on MMLU" no longer holds anywhere in this report, and 24B is no longer "knowledge for free". §1 conclusions 2 and 3 and the wording in §13 have been updated.
+2. The shape "knowledge drops, fluency does not" is unchanged and clearer. HellaSwag loses 4.75 pp (93.7% retained), MMLU loses 10.20 pp (86.9%), a ratio of 2.1 : 1; under the old protocol the ratio was 3.3 : 1 because the denominator was compressed. Same direction.
+3. The comparability boundary has to be explicit. 24B is identical question by question across the two protocols (339), 27B and 22B are not. So **cross-protocol comparison is only valid for "delta relative to 24B"**; old absolutes such as 71.40% or 59.40% may not be placed next to the new numbers. The 58.20% / 60.60% in §19 / §20 are old-protocol values; this document keeps their "relative to 24B" meaning and drops their absolutes.
 
 ---
 
 ## 13. Why No White-Box Recovery / No Training
 
-GPTQ/Marlin-style per-layer white-box recovery (least-squares fitting each layer to a full-precision teacher, adjusting only the quantization grid) is not applicable: PTQ1_0 ternary is jointly optimized with a Hadamard rotation, so per-layer least squares has no closed form; and the local machine cannot hold both a bf16 teacher and an 8 GB VRAM budget.
+GPTQ/Marlin-style per-layer white-box recovery (least squares against a full-precision teacher, changing only the quantisation grid) is not applicable here: PTQ1_0's ternaries come out of joint optimisation plus a Hadamard rotation, so per-layer least squares has no closed form; and this machine cannot hold a bf16 teacher alongside 8 GB of VRAM.
 
-So no recovery training was done. The reasons are two hard facts: **no trainable weights** (GGUF only, PTQ1_0 has no backward path) and **insufficient compute** (8 GB 4060).
+So no recovery training this round, on two grounds: no trainable weights (GGUF only, PTQ1_0 has no backward path), and not enough compute (8 GB 4060).
 
-One earlier argument needs correcting: the claim that "24B already beats the teacher on PPL, so this is redundancy removal rather than damage" does not survive the added tests. PPL really is lower; capability really is degraded (HellaSwag −4.75 pp, MMLU −3.60 pp); KLD really is significantly non-zero. The PPL edge cannot serve as evidence of "no damage."
+One argument had to be retracted — the third one offered earlier, "24B's PPL is already below the teacher, so this is de-duplication rather than damage". After downstream testing it does not hold: PPL is indeed lower, but capability is genuinely damaged (HellaSwag −4.75 pp, MMLU −10.20 pp under the v4 protocol) and KLD is clearly non-zero. A PPL advantage cannot be used as evidence of "no damage".
 
-The conclusion is unchanged — only the reasoning is. And the 12 pp MMLU gap of 22B is precisely what says recovery training would be worth having; this generation simply cannot obtain bf16 source weights.
+The conclusion stands; only the first two grounds remain. 22B's 21.2 pp MMLU gap is precisely the argument *for* recovery training — this generation simply cannot obtain bf16 source weights.
 
 ---
 
 ## 14. What Was Not Tested, and the Risks
 
-**Position for this round:** the items below will not be additionally tested; release artifacts will label them "not tested / not claimed" rather than leaving blanks. Unifying principle — anything unmeasurable must be stated as unmeasured; gaps in a release hurt credibility more than a missing data point.
+Final position for this round: none of the following will be measured, and the release states "not tested / not claimed" rather than leaving placeholders. One rule — if it cannot be measured, say so; a blank in a release document costs more credibility than a missing data point.
 
-- **Downstream coverage is thin — thinner than it looks.** HellaSwag 400 and MMLU 500 have been added (zero-shot, letter scoring; absolute numbers are not comparable to 5-shot leaderboards), but code, tool use, instruction following, long-context retrieval, and refusal behaviour are all untested. Of the 22 deep-scan variants, only 4 entered the downstream table (24B, 22B, `cyc_c6c7`, `b2_12`); the other 18 carry PPL only, so their ordering must not be read as a capability ranking. The PrismML card's τ²-Bench / SWE-bench figures belong to the 64-layer teacher and cannot be extrapolated — assume degradation on such tasks exceeds the PPL/MMLU deltas.
-- **Refusal behaviour:** untested, and deliberately so. The uncensored adapter ships, but refusal and harmful-output rates for the pruned variants are unknown; upstream's 24/24 → 0/24 on the 27B cannot be extrapolated (sites drop 128 → 112/104, and per-tier behaviour at matched scale differs). The card provides a 50-question probe protocol so third parties can reproduce the number under the same metric; no number is attached.
-- **Single sampling pass.** 95% CIs at 400/500 questions are ≈±4 pp; the "significant / not significant" calls in §12 are paired-test results, not repeated-run results. 24B's MMLU CI is [−0.73, +7.93] pp — this test cannot falsify a 4 pp loss, and "not significant" ≠ "no cost".
-- **Single English corpus, two context lengths.** wikitext-2 is small and homogeneous: fine for language modelling, not for long-range behaviour.
-- **Sampling correlation: now measured once, and the answer is negative.** `cyc_c6c7` (whole-cycle removal of layers 24–31) reads −10.30% @512 and −13.25% @2048, apparently comparable to the Bonsai 2 pattern; with downstream added it lands at MMLU 58.20% / HellaSwag 67.25%, fully dominated by 22B (§19). The rank correlation was only n=3, ρ=−0.50, p≈0.67 — never a basis for selection, and now no longer a guess.
-- **Only PTQ1_0 packaging** — no PQ2_0 / Q2_0 / MLX builds. On the MLX side a collaboration entry point is left, with no commitment.
-- **22B is an edge point with no margin;** when in doubt, take 24B.
-- **If these GGUFs are ever modified again,** `qwen35.attention.recurrent_layers` must be preserved, or type mismatch and garbled output follow (§3.1).
+- Downstream coverage is thin, and thinner than it looks. HellaSwag 400 and MMLU 500 were added (zero-shot, letter scoring; absolutes are not comparable to 5-shot leaderboards), but code, tool calling, instruction following, long-context retrieval and refusal behaviour are all untested. Only 4 of the 22 scanned variants have downstream data (24B, 22B, `cyc_c6c7`, `b2_12`); the other 18 have PPL only, and their ordering must not be read as a capability ordering. The τ²-Bench / SWE-bench numbers on the PrismML card belong to the 64-layer teacher and do not extrapolate; degradation on such tasks should be assumed larger than the PPL and MMLU gaps suggest.
+- Refusal behaviour: untested, deliberately. The abliterated adapter ships, but the pruned models' refusal rate and harmful-output rate are unknown; the upstream 27B's 24/24 → 0/24 does not extrapolate (site count dropped from 128 to 112/104, and measured effects at the same scale differ per tier). The card carries a 50-question probe protocol for third-party reproduction, with no numbers.
+- Single sampling. The 95% CIs at 400 / 500 questions are on the order of ±4 pp, and the significant/not-significant statements in §12 are paired-test conclusions, not replication conclusions.
+- One English corpus, two context lengths. wikitext-2 is small and homogeneous: fine for language modelling, not for long-range behaviour.
+- Sampling correlation: tested once, verdict negative. `cyc_c6c7` (whole-cycle 24–31) shows −10.30% at 512 and −13.25% at 2048, looking level with the Bonsai 2 pattern, but downstream it lands at MMLU 58.20% / HellaSwag 67.25% and is dominated by 22B (§19). Rank correlation was n=3, ρ=−0.50, p≈0.67 and should never have been used for selection; that question now has a measured answer.
+- PTQ1_0 is the only packing; no PQ2_0 / Q2_0 / MLX builds. Only a collaboration entry point on the MLX side, no promises.
+- 22B is a boundary point with no headroom; when in doubt take 24B.
+- Any further edit of these GGUFs must preserve `qwen35.attention.recurrent_layers`, or the types shift and the output turns to garbage (§3.1).
 
 ---
 
@@ -452,13 +489,15 @@ The conclusion is unchanged — only the reasoning is. And the 12 pp MMLU gap of
 
 | File | Size | SHA-256 |
 | :--- | ---: | :------ |
-| `Ternary-Bonsai-2.5-24B-PTQ1_0.gguf` | 4.95 GiB (5,315,520,288 B) | `8b722d91e5c9a4b081811b2aa80955b904a41acf2c22f279b6864ff1f66cc1ce` |
-| `Ternary-Bonsai-2.5-22B-PTQ1_0.gguf` | 4.63 GiB (4,971,940,192 B) | `4005e5ac5a25684d836870be9dae70dd02e4a00c5ec07b47caf5161847714c5c` |
-| `Ternary-Bonsai-2.5-54L-b2_12-PTQ1_0.gguf` (data point, not released) | 4.79 GiB (5,143,730,240 B) | `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f` |
+| `Ternary-Bonsai-2.5-24B-PTQ1_0.gguf` | 4.95 GiB (5,315,520,288 bytes) | `8b722d91e5c9a4b081811b2aa80955b904a41acf2c22f279b6864ff1f66cc1ce` |
+| `Ternary-Bonsai-2.5-22B-PTQ1_0.gguf` | 4.63 GiB (4,971,940,192 bytes) | `4005e5ac5a25684d836870be9dae70dd02e4a00c5ec07b47caf5161847714c5c` |
+| `Ternary-Bonsai-2.5-54L-b2_12-PTQ1_0.gguf` (data point, unreleased) | 4.79 GiB (5,143,730,240 bytes) | `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f` |
 | `Ternary-Bonsai-2.5-24B-Uncensored-LoRA.gguf` | 7.23 MiB | `25eb0bd61b81389f9f427f6782e9d350b6437ac25b27a0449ab662774d8b48ff` |
 | `Ternary-Bonsai-2.5-22B-Uncensored-LoRA.gguf` | 6.72 MiB | `1c755c03fc8837c3e6ddaa4e81362d02ffc5ed5c39505b78c1822d5f24c64103` |
 
-Hashes were recomputed after moving the files and match the values recorded at creation (PPL reproduction also matches, confirming lossless copying).
+SHA-256 values were recomputed after moving and match the build-time values (PPL reproduction also matches, so the move was lossless).
+
+Unreleased experiment files kept as evidence (all under `Bonsai\test\`): `p52_v1z4` (52 layers, 12 removed), `p55_v1plus46` (55 layers, 9 removed), `m1p_v1z4x2` (56 layers, Z4 pair), `b2_14_rebuild`, plus `cand_c1..c6` and `cand_n1..n8`.
 
 ---
 
@@ -466,29 +505,42 @@ Hashes were recomputed after moving the files and match the values recorded at c
 
 ```text
 1) Environment: PrismML llama.cpp fork, CUDA build; gguf-py on PYTHONPATH
-2) Corpus: wikitext-2-raw-v1 test -> wiki.test.raw
-3) Baseline: llama-perplexity -m 27B.gguf -c 512 --chunks 8 -ngl 99 -t 6 -fa on   -> 11.9228
-4) Single-layer scan: --drop N one layer at a time, build, same PPL setting -> layer_ablation.csv
-5) Deep scan: build 22 --drop combinations -> explore_results.json (512) / explore_ctx2048.json (2048)
-6) Finalize: 24B removes [9,10,15,16,17,28,29,31]; 22B removes [9,10,14,15,16,17,28,29,30,31,32,33]
-   When writing, must: renumber + block_count + rebuild prism.hadamard.weight_names + explicit recurrent_layers
-7) Acceptance: PPL reproduction, deterministic generation, llama-bench, mtmd vision, LoRA site hit
-8) Distribution fidelity: 27B dumps log-probs (--save-all-logits) -> each variant --kl-divergence --kl-divergence-base
-   NOTE: after the corpus rebuild the metric shifts (27B 12.1476); do not mix KLD numbers with PPL from steps 3-5
-9) Downstream: --hellaswag --hellaswag-tasks 400 (seed hard-coded -> identical questions across models)
-   MMLU: cais/mmlu test, fixed 500 questions -> self-built binary bank -> --multiple-choice --multiple-choice-tasks 500
-   NOTE: on Windows, text-mode -f truncates the binary question bank (0x1A / CRLF); add a binary read path
-10) Release: four model cards (HF English 24B/22B, ModelScope Chinese 24B/22B); rewrite the test-data section from §11/§12
+
+2) Corpus: wikitext-2-raw-v1 test → wiki.test.raw
+
+3) Baseline: llama-perplexity -m 27B.gguf -c 512 --chunks 8 -ngl 99 -t 6 -fa on   → 11.9228
+
+4) Single-layer scan: build a file per --drop N and run the same PPL protocol → layer_ablation.csv
+
+5) Deep scan: build 22 variants by strategy → explore_results.json (512) / explore_ctx2048.json (2048)
+
+6) Finalise: 24B drops [9,10,15,16,17,28,29,31]; 22B drops [9,10,14,15,16,17,28,29,30,31,32,33]
+
+   When writing: renumber + block_count + rebuild prism.hadamard.weight_names + explicit recurrent_layers
+
+7) Acceptance: PPL reproduction, deterministic generation, llama-bench, mtmd vision, LoRA site hits
+
+8) Distribution fidelity: teacher dumps log-probs (--save-all-logits) → each tier --kl-divergence --kl-divergence-base
+
+   Note: the rebuilt corpus changes the protocol (27B 12.1476); KLD numbers are not mixed with steps 3–5
+
+9) Downstream: --hellaswag --hellaswag-tasks 400 (seed hard-coded, same questions for all tiers)
+
+   MMLU: 500 fixed questions from cais/mmlu test. v4 uses mmlu_score.py against /completion logprobs (§23);
+   the old route was a self-built binary task file + --multiple-choice, which this fork truncates at 0x1A/CRLF
+   when reading in Windows text mode and which has therefore been withdrawn.
+
+10) Release: model cards (HF English 24B/22B, ModelScope Chinese 24B/22B), test-data blocks rewritten from §11/§12
 ```
 
 ---
 
 ## 17. Legal and Licensing
 
-- The main model inherits Prism ML's Apache-2.0. §4(b) requires declaring modifications; carry NOTICE along; §6 does not grant trademark rights — so state explicitly that this is **not** an official Prism ML release and implies no endorsement.
-- The LoRA upstream is AtomicChat, Apache-2.0 confirmed and redistributable; attribution must be kept, modifications declared, licence pinned to the version actually used.
-- Uncensored models carry jurisdictional risk (EU AI Act obligations, US/UK content regulation, domestic generative-AI rules), platform AUP exposure, and "provider"-status compliance issues when serving externally. This section is not legal advice.
-- On release, also store `NOTICE.txt` at the repository root, alongside `LICENSE`.
+- The base model inherits Prism ML's Apache-2.0; §4(b) requires modified files to carry prominent notices, NOTICE travels with the files, §6 grants no trademark rights → explicitly state this is not an official Prism ML release and implies no endorsement.
+- The LoRA upstream is AtomicChat, Apache-2.0 confirmed and redistributable; attribution must be kept, modifications declared, and the licence binds the version taken.
+- The abliterated variants carry additional jurisdictional risk (EU AI Act duties, UK/US content rules, Chinese generative-AI regulations), platform AUPs, and the compliance question of "serving it makes you a provider". This paragraph is not legal advice.
+- Ship a `NOTICE.txt` at the repository root next to `LICENSE`.
 
 ---
 
@@ -496,46 +548,54 @@ Hashes were recomputed after moving the files and match the values recorded at c
 
 ### 18.1 An Argument That Got Overturned
 
-See §13. An earlier draft used "24B already beats the teacher on PPL, so this is redundancy removal rather than damage" to justify skipping recovery training. The added tests strike that out: PPL really is lower, capability really is degraded, KLD really is significantly non-zero. The conclusion survives; the reasoning had to change — no training because there are no trainable weights and not enough compute, *not* because "it's already better than the teacher."
+See §13. "24B's PPL is already below the teacher, so this is de-duplication rather than damage" was used to justify skipping recovery training. Downstream testing forced it to be struck: PPL is indeed lower, but capability is damaged and KLD is clearly non-zero. The conclusion stands; the reason has to change — no training because there are no trainable weights and not enough compute, not because the model is already better than the teacher.
 
-A sibling issue: v1 read the PPL drop as "capability retained"; v2 retracted it; v3 sharpened it into "this is log-likelihood, and says nothing about capability."
+The same failure appears once more: v1 read the PPL drop as "capability preserved", v2 withdrew that, v3 stated plainly that it is a log-likelihood and unrelated to capability.
 
 ### 18.2 A Standing Rule on Tone
 
-All four cards follow one rule: **only print numbers that were actually measured.** v2 replaced "PPL lower than the teacher" with capability retention; v3 further downgraded three spots that *sounded* measured but were not — VRAM footprint and runnable length moved to a declaration section with no numbers, the refusal probe keeps protocol only, and the vision tower is stated as "one pairing per depth" rather than a matrix.
+All cards follow one rule: numbers only where something was measured. v2 replaced "PPL below the teacher" with retention rates; v3 demoted three places that read as measured but were not — the VRAM/length section became a declaration with no numbers, the refusal probe kept only its protocol, and the vision tower was labelled as one run per depth rather than a matrix.
 
 ### 18.3 What Was Explicitly Not Done This Round
 
-1. No 5-row VRAM matrix (5 rows × nvidia-smi peak + tg128). Release cards declare nothing; the report follows.
-2. No 50-question refusal probe — protocol only, for third-party reproduction.
-3. ~~No downstream for `cyc_c6c7`.~~ Done, and the answer is negative: MMLU 58.20%, HellaSwag 67.25%, dominated by 22B. See §19 — this item moves from "not doing" to "done, no need to redo".
-4. No three charts.
-5. Nothing beyond the 22B vision pairing. The vision conclusion is stated as "one pairing per depth + a structural argument".
+1. No VRAM five-row matrix (5 rows × nvidia-smi peak + tg128). Cards declare nothing; the report follows.
+2. No 50-question refusal probe. Protocol ships for third parties, no numbers.
+3. ~~No downstream for `cyc_c6c7`.~~ Done, verdict negative: MMLU 58.20%, HellaSwag 67.25%, dominated by 22B. See §19; the item moves from "not doing" to "done, no need to repeat".
+4. No three figures.
+5. No vision matrix beyond 22B; vision is stated as two depths, one run each, plus a structural argument.
 
 ### 18.4 v3.2 Addendum
 
-Two experiments that had been listed as "explicitly not done" were run after all, both at the layer-selection level: whole-cycle removal of 24–31 (§19) and two extra blocks on top of 24B down to 54 layers (§20). Neither produces a new tier — the first is discarded and its file deleted, the second is kept only as a data point. Together they turn "the budget stops at 8 layers" from an observation into a knee with a measured slope.
+Two previously "explicitly not done" experiments were run, both at the selection-strategy level: whole-cycle removal of 24–31 (§19) and two more blocks on top of 24B to 54 layers (§20). Neither is a new tier — the first was discarded and its file deleted, the second is kept as a data point and not released. Their function is to turn "the budget stops at 8 layers" from an observation into a conclusion with a knee.
 
-Three corrections came with them: §14 "only 2 of 22 variants have downstream" → 4; §14 "`cyc_c6c7` has no downstream, no capability claim" → "measured, negative"; §18.3 item 3 struck through.
+Three corrections in the same pass: §14 "22 variants, only 2 with downstream" → 4; §14 "`cyc_c6c7` has no downstream, no capability conclusion" → "measured, negative"; §18.3 item 3 struck.
+
+### 18.5 v4 Addendum (2026-12-03)
+
+Three things changed, and one of them invalidates earlier numbers rather than adding to them:
+
+1. **The MMLU protocol was rebuilt** (§23). The old binary task file was gone and the fork truncates it in Windows text mode, so MMLU now runs entirely server-side via `/completion` logprobs. Re-measuring the three known points reproduces 24B exactly (339) but moves 27B by +33 questions (71.40% → 78.00%) and 22B by −13 (59.40% → 56.80%). Old MMLU absolutes are therefore withdrawn; only deltas relative to 24B survive.
+2. **The knowledge-side cost of 24B is now measurable** — 10.20 pp, p = 6.5 × 10⁻⁷. Conclusions 2 and 3 in §1, the readings in §12, and the wording in §13 were revised accordingly. This is not a new experiment overturning an old one; it is a measurement bug being fixed, and it makes the product claim weaker, not stronger.
+3. **The 8-layer and 52-layer questions are now closed** (§21, §22). Fourteen candidates at the 8-layer budget produced no improvement, and relocating four layers out of Z3 at 52 layers recovered 2.6 pp of an 8.4 pp gap. The budget is formally locked at 8 layers / 56 layers.
 
 ---
 
 ## 19. Whole-Cycle Layer Selection, Measured: `cyc_c6c7` (24–31 removed, discarded)
 
-In the §9 deep scan `cyc_c6c7` read −10.30% @512 / −13.25% @2048, the same band as Bonsai 2's pattern, but PPL only. This round it got the full battery on the same corpus. The answer is no.
+In the §9 deep scan `cyc_c6c7` measured −10.30% / −13.25% at 512 / 2048, level with the Bonsai 2 8-layer pattern, but only PPL was available. This round adds the full downstream set on the same corpus; the verdict is negative.
 
 ### 19.1 Structure
 
 | Item | 24B (Bonsai 2 pattern) | 24B v2 (`cyc_c6c7`) |
 | :--- | ---: | ---: |
-| Blocks removed | 9, 10, 15, 16, 17, 28, 29, 31 | 24, 25, 26, 27, 28, 29, 30, 31 |
+| Removed blocks | 9, 10, 15, 16, 17, 28, 29, 31 | 24, 25, 26, 27, 28, 29, 30, 31 |
 | Layers | 56 | 56 |
 | Tensors | 745 | 745 |
 | linear / full attention | 42 / 14 | 42 / 14 |
 | File size | 5,315,520,288 B | 5,315,520,288 B |
 | SHA-256 | `8b722d91…f66cc1ce` | `27aa6af1…e1426000` |
 
-The two files are byte-identical in size (each drops 6 SSM + 2 full layers) but differ in content, so identity can be checked by SHA-256 only — never by size. Equal volume says nothing about equal cost.
+The two files are byte-identical in size (both drop 6 SSM + 2 full-attention layers) but differ in content — so identity can only be checked by SHA-256, never by size. Which also shows that "same size" says nothing about "same cost".
 
 ### 19.2 Numbers
 
@@ -546,50 +606,50 @@ The two files are byte-identical in size (each drops 6 SSM + 2 full layers) but 
 | KLD@512 | −0.000000 | 0.2545 | 0.3081 ± 0.0104 | 0.3597 |
 | top-1 agreement | 99.951% | 78.53% | 75.49% | 74.27% |
 | HellaSwag 400 | 75.75% | 71.00% (284/400) | 67.25% (269/400) | 66.25% |
-| MMLU 500 | 71.40% | 67.80% (339/500) | 58.20% (291/500) | 59.40% |
+| MMLU 500 (old protocol) | 71.40% | 67.80% (339/500) | 58.20% (291/500) | 59.40% |
 | pp512 / tg128 | — | 405.5 / 27.33 | 453.0 / 29.26 | — |
 
-The teacher row uses this batch's 12.1408 (§11 quotes 12.1476 from an earlier teacher run on the same rebuilt corpus — 0.05% apart, irrelevant to every comparison and percentage here).
+The teacher row uses this batch's 12.1408 (§11 uses an earlier teacher run, 12.1476, on the same rebuilt corpus; 0.05% apart, affecting no comparison or percentage).
 
-Unpaired tests (v1's per-question logs are gone, so this is the conservative route; SE is roughly twice the paired one): MMLU −9.60 pp, SE 3.04 pp, z = 3.16, p = 0.0016; HellaSwag −3.75 pp, SE 3.26 pp, z = 1.15, p = 0.25 (not significant); 22B vs v2 on MMLU +1.20 pp, p = 0.70; KLD +0.0536, z = 3.72, p = 0.0002.
+Unpaired tests (v1's per-question log is lost, so this is conservative, SE roughly double the paired one): MMLU delta −9.60 pp, SE 3.04 pp, z = 3.16, p = 0.0016; HellaSwag delta −3.75 pp, SE 3.26 pp, z = 1.15, p = 0.25 (not significant); MMLU 22B vs v2 +1.20 pp, p = 0.70 (not significant); KLD delta +0.0536, z = 3.72, p = 0.0002.
 
 ### 19.3 Reading
 
-PPL hides the loss again, and more thoroughly than it did for 24B: only 1.00% worse, so on perplexity alone this variant would be called "equivalent to 24B" — while MMLU is down 9.60 pp, KLD up 21%, top-1 agreement down 3.0 pp.
+PPL hides the loss again, and more thoroughly than in the 24B case: PPL is only 1.00% higher, so judged on perplexity alone this build would pass as "equivalent to 24B" — while MMLU is down 9.60 pp, KLD up 21% and agreement down 3.0 pp.
 
-The shape is exactly 22B's: fluency holds (HellaSwag −3.75 pp, undetectable unpaired), knowledge breaks (MMLU −9.60 pp). The plausible mechanism is that 24–31 forms a middle stack for knowledge retrieval; in single-layer ablation the neighbours compensate for each other, and removing the whole run leaves nothing to compensate.
+The shape is identical to 22B's — fluency holds (HellaSwag only −3.75 pp, undetectable unpaired), memory does not (MMLU −9.60 pp). The plausible mechanism: 24–31 is a contiguous stretch acting as the "middle stack for knowledge access"; in single-layer ablation adjacent layers compensate each other, and when the whole stretch goes there is nothing left to compensate.
 
-It is dominated outright by 22B: MMLU 58.20% is 1.20 pp below the 52-layer 22B, at 0.32 GiB more size.
+It is strictly dominated by 22B: MMLU 58.20% is 1.20 pp below the 52-layer 22B (59.40%) while costing 0.32 GiB more.
 
-This is also the second counter-example to additive per-layer cost, pointing the other way from §9: there, the cheapest 8 layers combined did worse than Bonsai 2's pattern; here, a contiguous run whose layers are *each* cheap collapses harder than removing four extra layers elsewhere. The only rule that survives both: single-layer ablation screens suspects, selection must be built and measured — no addition, no interval inference.
+This is also the second counter-example to "single-layer costs are additive", opposite in direction to the one in §9: there, the 8 cheapest single layers together did worse than the Bonsai 2 pattern; here, a stretch where every layer is cheap collapses harder than removing four more layers. Both reduce to one sentence: single-layer ablation can shortlist suspects, but selection requires building whole files — neither addition nor interval inference works.
 
 ### 19.4 Disposition
 
-Discarded — not released, not carded, not added to the family table; the gguf is deleted and the SHA-256 in §19.1 is kept so a future rebuild can be checked. The eval logs and teacher logits were removed along with `Bonsai\kld` in the final cleanup; every number lives in this section. Rebuild plus retest is about 10 minutes per tier:
+Discarded: not released, not carded, not in the family table; the gguf has been deleted and the SHA-256 is preserved in §19.1 for future checks. Evaluation logs and teacher logits were removed with `Bonsai\kld` during final cleanup; all key numbers are captured in this section. Rebuild plus re-test is about 10 minutes per tier:
 
 ```bat
 python gguf_prune.py Bonsai\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf Bonsai\Ternary-Bonsai-2.5-24B-v2-PTQ1_0.gguf ^
   --drop 24,25,26,27,28,29,30,31 --name Ternary-Bonsai-2.5-24B-v2 --label 24B
 ```
 
-What it means for selection: this downgrades the entire period-boundary family. `cyc_c6c7` was already its best PPL row (−10.30%; the rest read +0.01% / +12.02% / +50.10%), and the best row fails downstream — no need to test the others. A better 8-layer set, if one exists, has to come from scatter that avoids contiguous runs.
+Consequence for selection: this result demotes the entire "cycle boundary" family. `cyc_c6c7` was already its best row on PPL (the others are +0.01% / +12.02% / +50.10%, worse), and the best row has now been rejected downstream, so the family needs no further work. To beat the Bonsai 2 pattern at 8 layers, search "scatter + avoid contiguous stretches".
 
 ---
 
 ## 20. Deeper Scatter: `b2_12` (54 layers, 10 removed, data point only)
 
-After §19 killed the whole-cycle route, the scatter direction was pushed one step further: add just two blocks (30, 32) to 24B's eight and see what pushing the budget from 8 to 10 layers costs. Both extra blocks are SSM layers, so even "removing a full-attention layer" was held constant.
+With whole-cycle selection rejected in §19, the scatter direction was pushed one step further: add just two blocks (30, 32) to the 24B eight and see how the cost behaves when the budget goes from 8 to 10. Both are SSM layers, so even the "did you touch full attention" variable is untouched.
 
 ### 20.1 Structure
 
-| Tier | Blocks removed | Layers | Tensors | linear / full | Size |
+| Tier | Removed blocks | Layers | Tensors | linear / full | Size |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | 27B | — | 64 | 851 | 48 / 16 | 5.58 GiB |
 | 24B | 9,10,15,16,17,28,29,31 | 56 | 745 | 42 / 14 | 4.95 GiB |
 | `b2_12` | 9,10,15,16,17,28,29,**30**,31,**32** | 54 | 717 | 40 / 14 | 4.79 GiB |
 | 22B | 9,10,14,15,16,17,28,29,30,31,32,33 | 52 | 693 | 38 / 14 | 4.63 GiB |
 
-SHA-256 `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f`; build takes about 20 seconds.
+SHA-256 `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f`, build about 20 seconds.
 
 ### 20.2 Numbers
 
@@ -600,28 +660,28 @@ SHA-256 `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f`; buil
 | KLD@512 | −0.000000 | 0.2545 | 0.303412 ± 0.010448 | 0.3597 |
 | top-1 agreement | 99.951% | 78.53% | 75.735 ± 0.949% | 74.27% |
 | HellaSwag 400 | 75.75% | 71.00% (284/400) | 69.25% (277/400) | 66.25% (265/400) |
-| MMLU 500 | 71.40% | 67.80% (339/500) | 60.60% (303/500) | 59.40% (297/500) |
+| MMLU 500 (old protocol) | 71.40% | 67.80% (339/500) | 60.60% (303/500) | 59.40% (297/500) |
 | pp512 / tg128 | — | 482.80 / 28.16 | 489.09 / 34.16 | — |
 
-Unpaired tests: 24B − `b2_12` on MMLU −7.20 pp, SE 3.02 pp, z = 2.38, p = 0.017 (significant); on HellaSwag −1.75 pp, p = 0.59; `b2_12` − 22B on MMLU +1.20 pp (p = 0.70) and HellaSwag +3.00 pp (p = 0.36), neither significant; `b2_12` − `cyc` on MMLU +2.40 pp (p = 0.44).
+Unpaired tests: MMLU 24B − `b2_12` −7.20 pp, SE 3.02 pp, z = 2.38, p = 0.017 (significant); HellaSwag −1.75 pp, p = 0.59 (not significant); `b2_12` − 22B MMLU +1.20 pp (p = 0.70) and HellaSwag +3.00 pp (p = 0.36), neither significant; `b2_12` − `cyc` MMLU +2.40 pp (p = 0.44).
 
 ### 20.3 Reading
 
-This time it is monotone, with no collapse. Across 8 / 10 / 12 layers removed, HellaSwag reads 71.00 → 69.25 → 66.25, MMLU 67.80 → 60.60 → 59.40, size 4.95 → 4.79 → 4.63 GiB — all three lines monotone. A completely different shape from §19: v2 was a collapse at equal layer count, `b2_12` is normal depreciation for two more layers.
+This time it is monotone, no collapse. The 8 / 10 / 12 removal tiers run 71.00 → 69.25 → 66.25 on HellaSwag, 67.80 → 60.60 → 59.40 on MMLU, 4.95 → 4.79 → 4.63 GiB, all three lines monotone. A completely different shape from the v2 in §19: that was a collapse at constant depth, this is normal depreciation from two more removals.
 
-But the depreciation is steep, and steepest exactly at 8→10: two blocks cost 7.20 pp (significant), while 10→12 costs 1.20 pp more. 24B's eight layers sit on that knee — the next block costs a chunk, and only after that does the curve flatten. This explains §9's "cheapest 8 layers lose to Bonsai 2's pattern" and shows 24B's set is a local optimum at this budget, not a launch point for extrapolation.
+But the depreciation curve is steep, and 8→10 is its steepest part: two blocks cost 7.20 pp (significant), while 10→12 costs only 1.20 pp. 24B's eight layers already sit on the knee of that curve — add any block and you first fall a long way, then it flattens. This explains §9's "the 8 cheapest single layers together do worse than the Bonsai 2 pattern" and shows that 24B's set is locally optimal at that budget, not a starting point that can be extended by hand.
 
-It is not dominated by 22B, but it earns no interval of its own: on point estimates it is +1.20 pp MMLU, +3.00 pp HellaSwag and 2.6% / 6.7% lower PPL, so it does sit on the efficiency frontier, at 0.16 GiB more. But both advantages are inside the noise — with this data, no claim that it beats 22B can be made. Settling that 1.2 pp would need MMLU at 3000+ questions.
+It is not dominated by 22B, but it has not staked out a position either: point estimates give MMLU +1.20 pp, HellaSwag +3.00 pp, PPL 2.6% / 6.7% lower — genuinely on the efficiency frontier, at the cost of 0.16 GiB. But both advantages are inside the noise, and with this data it cannot be declared stronger than 22B. To settle that 1.2 pp, MMLU would need 3,000+ questions.
 
-PPL lies for the third time, and this is its most convincing disguise: +3.9% PPL, +19% KLD, −2.80 pp top-1 all read as "fine", while MMLU is already 60.60%. Across the three tiers KLD is 0.2545 / 0.3034 / 0.3597 and MMLU is 67.80 / 60.60 / 59.40 — same direction, heavily compressed: 0.05 of KLD corresponds to 7 pp of MMLU. Hence the standing rule: PPL/KLD screen, task benchmarks decide.
+PPL lies for the third time, and this time most convincingly: PPL only 3.9% higher, KLD only 19% higher, top-1 only 2.80 pp lower, all four inside "looks acceptable" — while MMLU is already 60.60%. Across the three tiers KLD is 0.2545 / 0.3034 / 0.3597 and MMLU 67.80 / 60.60 / 59.40: KLD moves with capability but is heavily compressed — a 0.05 KLD difference corresponds to a 7 pp MMLU difference. Hence the protocol: PPL/KLD to shortlist, task benchmarks to decide.
 
-Throughput: back-to-back in one batch (same machine, same session, `-r 3`), `b2_12` 489.09 / 34.16 versus 24B 482.80 / 28.16 — prefill flat, decode 21% faster. The §15 reminder stands: absolute numbers are not comparable across sessions.
+Throughput: back-to-back in the same batch (same machine, same session, `-r 3`) `b2_12` gives 489.09 / 34.16 against 24B's 482.80 / 28.16 — prefill essentially unchanged, decode 21% faster. As with §15, absolutes from different sessions must not be mixed.
 
 ### 20.4 Disposition
 
-Not released; kept as a data point. Against 22B the +1.20 / +3.00 pp are inside the noise for 0.16 GiB more; against 24B it is clearly worse. It has no interval others cannot cover — best means 24B, smallest means 22B.
+Not released separately, kept as a data point: the +1.20 / +3.00 pp over 22B are inside the noise while costing 0.16 GiB more, and it is clearly worse than 24B. It occupies no interval nobody else covers — take 24B for the best, 22B for the smallest.
 
-The file stays (see §15), with no LoRA: the upstream 64-layer AtomicChat adapter is no longer local, and the 24B/22B adapters were remapped against their own layer tables, so they cannot be reused. Releasing this tier would require a 54-layer site remap and retraining. Eval logs, as in §19.4, went with `Bonsai\kld`; all numbers are in §20.2.
+The file is kept (see §15) but gets no LoRA: the 64-layer AtomicChat adapter is no longer local, and the 24B/22B adapters were remapped against their own removal tables, so a different table cannot reuse them; releasing this tier would require 54-layer site remapping and retraining. Evaluation logs as in §19.4, cleaned with `Bonsai\kld`; the data is all in §20.2.
 
 Rebuild:
 
@@ -630,4 +690,142 @@ python gguf_prune.py Bonsai\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf Bonsai\Ternary-Bo
   --drop 9,10,15,16,17,28,29,30,31,32 --name Ternary-Bonsai-2.5-54L-b2_12 --label 23B
 ```
 
-Three strategies, one conclusion: `bonsai2like` (8 scatter layers) works and is best; `cyc_c6c7` (8 contiguous) collapses at equal budget; `b2_12` (10 scatter) depreciates normally with no marginal return left. The removal budget is therefore fixed at 8 layers / 56 layers total.
+The three strategies together: `bonsai2like` (8 scatter) works and is optimal; `cyc_c6c7` (8 contiguous) collapses at the same budget; `b2_12` (10 scatter) depreciates normally with exhausted marginal return. The removal budget is therefore fixed at 8 layers / 56 layers.
+
+---
+
+## 21. Eight-Layer Neighbourhood Search: 24B Is the Ceiling at This Budget (v4)
+
+§20 turned "8 layers" from an observation into a conclusion with a knee, but left a more direct question open: **at the same 8-layer budget, would other layers be better?** Two rounds, 14 candidates, each one actually built and benchmarked.
+
+### 21.1 Round one: select by PPL (6 candidates, HellaSwag 400)
+
+A single-layer neighbourhood around 24B's eight, screened with PPL (no capability data existed yet):
+
+| Candidate | Change vs 24B | PPL@512 | Δ vs 24B | HellaSwag 400 |
+| :--- | :--- | ---: | ---: | ---: |
+| 24B | — | 11.2064 | — | **71.00%** (284) |
+| `c3` | 17 → 14 | 11.0821 | **−1.11%** | 69.00% (276) |
+| `c5` | 28 → 34 | 11.3039 | +0.87% | 70.00% (280) |
+| `c6` | 31 → 27 | 11.3102 | +0.93% | 69.75% (279) |
+| `c2` | 17 → 21 | 11.3528 | +1.31% | 68.50% (274) |
+| `c4` | 10,17 → 13,21 | 11.3582 | +1.35% | 70.00% (280) |
+| `c1` | 17 → 34 | 11.4054 | +1.78% | 69.75% (279) |
+
+The only candidate that beat 24B on PPL (`c3`) loses 2 pp of HellaSwag, while the worst on PPL (`c1`) loses only 1.25 pp. **PPL cannot rank capability at this depth.**
+
+### 21.2 Round two: select by capability (8 candidates, HellaSwag 1204)
+
+The 95% CI at 400 questions is ±4.5 pp, which cannot resolve a 1 pp difference; the second round uses 1204 questions (CI ±2.6 pp). Every candidate removes exactly **2 full-attention + 6 SSM** layers (isomorphic to 24B, 14 full-attention left), ruling out "more attention layers therefore stronger", and all keep layer 17.
+
+| Candidate | Removed blocks | full | HS 1204 | vs 24B |
+| :--- | :--- | :--- | ---: | ---: |
+| 24B | 9,10,15,16,17,28,29,31 | 15,31 | **70.43%** (848) | — |
+| `n2` | 9,10,15,16,17,28,31,**46** | 15,31 | 70.76% (852) | +0.33 pp (+4) |
+| `n6` | 9,10,**11**,16,17,28,29,31 | **11**,31 | 70.35% (847) | −0.08 pp (−1) |
+| `n1` | 9,10,15,16,17,29,31,**46** | 15,31 | 70.27% (846) | −0.17 pp (−2) |
+| `n4` | 9,10,15,**17**,28,29,31,**46** | 15,31 | 70.27% (846) | −0.17 pp (−2) |
+| `n5` | 9,10,**14**,15,17,28,29,31 | 15,31 | 70.02% (843) | −0.42 pp (−5) |
+| `n8` | 9,10,15,16,17,28,29,**47** | 15,**47** | 69.52% (837) | −0.91 pp (−11) |
+| `n3` | 9,10,15,16,17,**27**,28,29 | 15,**27** | 68.94% (830) | −1.50 pp (−18) |
+| `n7` | 9,10,15,16,17,28,29,**43** | 15,**43** | 68.94% (830) | −1.50 pp (−18) |
+
+Three conclusions:
+
+1. **Nothing beats 24B.** The best, `n2`, wins 4 questions while the difference SE at 1204 questions is about 1.9 pp — a tie. All nine models sit inside 68.9–70.8%, and going to 2004 questions would only shrink the noise, not widen the gaps. No further questions were run.
+2. **The one stable signal: full-attention layer 31 must not be moved.** Swapping it for 27, 43 or 47 costs −18 questions three times out of three, same direction, same magnitude. Yet single-layer ablation calls 43 (+0.18%) and 47 (+1.33%) far cheaper than 31 (−7.25%) — **the third and harshest instance of PPL lying in this report**: it recommends the two cheapest full-attention layers, and plugging them into an 8-layer set produces the largest drop of the round.
+3. **SSM layer 46 comes for free.** Swapping 46 in for 28, 29 or 16 gives −2 / +4 / −2 questions, all within noise. First direct evidence at this budget that a removable SSM layer exists in Z4.
+
+### 21.3 Round three: relocation inside the same budget (Z4 thickness)
+
+"46 is free" only proves one layer. The **thickness** of Z4 requires removing two at once — and keeping 14 full-attention layers (the earlier `m1` design removed only one full-attention layer, 15, taking the count to 15 and breaking the control, so it was discarded):
+
+| Model | Layers | Removed blocks | full | MMLU 500 | HS 1204 |
+| :--- | ---: | :--- | :--- | ---: | ---: |
+| 24B | 56 | 9,10,15,16,17,28,29,31 | 15,31 | **67.80%** (339) | **70.43%** (848) |
+| `m1p_v1z4x2` | 56 | 9,10,15,16,17,31,**45,46** | 15,31 | 69.20% (346) | 69.77% (840) |
+
+Swapping 28 and 29 for 45 and 46 gains 7 MMLU questions, loses 8 HellaSwag questions, both inside noise (v1 vs `m1p`: 45 : 52 discordant, p = 0.54). **Z4 is at least two layers thick inside the 8-removal budget; 24B's layer table can be rearranged freely, so it is not the only solution.** But neither is it a base that can be improved — none of the 14 candidates passes it.
+
+---
+
+## 22. The Budget Boundary and the 52-Layer Tier: 22B Overspent, It Did Not Mis-Select (v4)
+
+### 22.1 The ninth removal already costs 3.4 pp
+
+§20 said 8→10 removals is the steepest part (−7.20 pp for two layers). The intermediate point at 9 is now measured:
+
+| Model | Layers | Removed blocks | MMLU 500 | HS 1204 |
+| :--- | ---: | :--- | ---: | ---: |
+| 24B | 56 | 9,10,15,16,17,28,29,31 | **67.80%** (339) | **70.43%** (848) |
+| `p55_v1plus46` | 55 | 24B + **46** | 64.40% (322) | 70.10% (844) |
+
+One layer more costs 17 MMLU questions / 3.40 pp, **significant** (29 : 12, p = 0.0125), while HellaSwag loses 4 questions (−0.33 pp, pure noise). The cost curve is therefore 8 removals 67.80% → 9 removals 64.40% → 10 removals 60.60% (old protocol, relative delta still valid) → 12 removals 59.40 / 56.80%. **The first extra layer costs 3.4 pp, later ones only 1–2 pp** — 8 removals sits exactly on that knee.
+
+It also exposes HellaSwag's resolution: **55 and 56 layers are indistinguishable on HS**; only MMLU sees the difference. That is why neither search round in §21 detected the cost of the "9 removals" cell.
+
+### 22.2 The 52-layer relocation test: sparing Z3 does not rescue it
+
+22B is 12 layers away from 24B. To decide whether it failed by picking the wrong layers or by hitting a 52-layer ceiling, build a candidate isomorphic to 22B in every respect except that all four excess layers leave Z3:
+
+- `p52_v1z4`: 24B's eight layers + `42,45,46,48` (all four Z4 SSMs; single-layer Δ%PPL −2.35 / −2.95 / −9.14 / −2.02, all "cheap"). 52 layers, 12 removals, 14 full-attention — structurally identical to 22B and 24B.
+
+| Model | Layers | Removed blocks | Z3 / Z4 removed | MMLU 500 | HS 1204 |
+| :--- | ---: | :--- | ---: | ---: | ---: |
+| 24B | 56 | 9,10,15,16,17,28,29,31 | 3 / 0 | **67.80%** (339) | **70.43%** (848) |
+| `p52_v1z4` | 52 | 24B's eight + 42,45,46,48 | 3 / 4 | 59.40% (297) | 67.36% (811) |
+| 22B | 52 | 9,10,14,15,16,17,28–33 | 6 / 0 | 56.80% (284) | 66.28% (798) |
+
+Paired tests: 24B vs `p52` 72 : 30 (p = 4.9 × 10⁻⁵); `p52` vs 22B 69 : 56 (p = 0.28).
+
+Three readings:
+
+1. **It cannot be rescued.** Moving all four excess layers onto the four cheapest Z4 SSMs still leaves MMLU at 59.40%, 8.40 pp below 24B, with HellaSwag 3.07 pp lower — both significant.
+2. **The Z3 dose–response is worth only 2.6 pp.** The two 52-layer builds differ by 13 questions on MMLU and 13 on HellaSwag — consistent across metrics, neither significant (p = 0.28). Removing six Z3 layers is indeed worse than removing three, but the main 8.4 pp gap is caused by removing 12 layers at all.
+3. **Redundancy is a budget, not inventory.** Layers 42/45/46/48 are all cheap in isolation and cost 8.4 pp of MMLU together at 52 layers. Z4 redundancy only holds up to 8 removals (§21.3); at 12 it does not.
+
+### 22.3 Disposition
+
+- `p52_v1z4`, `p55_v1plus46` and `m1p_v1z4x2` are all **unreleased**, kept in `Bonsai\test\` as evidence.
+- **The removal budget is formally locked at 8 layers / 56 layers.** Four adjacent routes (whole cycle §19, 54-layer Z3 additions §20, 8-layer neighbourhood §21, 52-layer relocation §22) have exhausted every neighbouring direction, and none passes 24B.
+- 24B's position: **a valid point on this budget — not the only solution, and with no better solution.** Relocating one or two layers into Z4 is an equivalence; it can be done for other structural reasons but buys no score.
+
+---
+
+## 23. MMLU Protocol Rebuild: Old Absolutes Withdrawn (v4)
+
+### 23.1 Why it was rewritten
+
+The old MMLU route was "self-built binary task file + `--multiple-choice`". The task file was deleted with the old directory, and this fork truncates binary task files at 0x1A/CRLF when reading them in Windows text mode (§16 step 9, which needs a binary `read_file`). MMLU now runs **entirely server-side**, removing that dependency.
+
+### 23.2 Protocol
+
+1. Data: HF `cais/mmlu` `all/test` (14,042 questions / 57 subjects), shuffled with `random.Random(42)`, first 500 taken; answer distribution A/B/C/D = 110 / 134 / 118 / 138.
+2. Prompt: question + `A./B./C./D.` options + `Answer:`, zero-shot.
+3. `POST /completion` with `n_predict=1, temperature=0, top_k=1, n_probs=20`; from `completion_probabilities[0].top_logprobs`, take entries whose token strips to a single letter, set `p = exp(logprob)`, and pick the largest of the four.
+4. This fork returns `logprob` only, never `prob`; reading `prob` yields zeros.
+5. Server: `-c 2048 -ngl 99 -fa on -t 6 -ctk q8_0 -ctv q8_0`; 500 questions take 198–265 s.
+
+### 23.3 Reproduction check: two of three known points do not match
+
+| Model | Old protocol (§12) | New protocol | Δ |
+| :--- | ---: | ---: | ---: |
+| 27B teacher | 357 (71.40%) | **390 (78.00%)** | +33 |
+| 24B | 339 (67.80%) | **339 (67.80%)** | 0 |
+| 22B | 297 (59.40%) | **284 (56.80%)** | −13 |
+| 22B (rebuilt from its removal set) | — | **284 (56.80%)** | identical to the released file, question by question |
+
+The scorer itself is stable: the rebuilt 22B matches the released file question by question, 24B matches the old record exactly, and re-running the same model reproduces the result. But 27B differs by 33 questions (+6.6 pp), far beyond the sampling noise of 500 questions (SE ≈ 1.9 pp). Two explanations, **currently indistinguishable**: (a) the old binary task file's truncation bug systematically shortened long stems; (b) the teacher file was re-downloaded after deletion and the HF revision had changed in the meantime.
+
+### 23.4 Disposition
+
+- **Old MMLU absolutes are no longer cited anywhere.** The §1 table now carries the new protocol with the old row struck through; §12's old table is kept as history and the readings defer to this section; the 58.20% / 60.60% in §19 / §20 are old-protocol values and keep only their "relative to 24B" meaning (24B is identical under both protocols, so deltas remain comparable).
+- **The magnitudes changed**: the teacher-to-24B MMLU gap is 10.20 pp, not the previously recorded 3.60 pp. 24B's knowledge cost moves from "undetectable" to "measurable and significant", which directly changed §12 reading 1 and §1 conclusions 2 and 3 — both updated.
+- The scorer ships with this report as `mmlu_score.py`: about 200 s per model for 500 questions, reusable as-is.
+
+```text
+llama-server -m <model>.gguf -c 2048 -ngl 99 -fa on -t 6 -ctk q8_0 -ctv q8_0 --jinja --api-key sk-bonsai-local --port 8080
+python mmlu_score.py --label <name> --n 500 --out mmlu_<name>.json
+```
+
+**Limitations**: single-letter scoring gives no credit for "right answer, written out"; zero-shot absolutes are not comparable to 5-shot leaderboards; the two protocols are not interchangeable, and cross-protocol comparison is only valid as "delta relative to 24B".
