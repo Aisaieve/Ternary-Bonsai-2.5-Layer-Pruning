@@ -10,18 +10,51 @@
 
 | 项 | 值 |
 | :--- | :--- |
+| 项目根（文档 / 数据 / 脚本） | `C:\Users\Administrator\Documents\Bonsai 2.5 PTQ_1 ITEM` |
 | 仓库根 | `D:\llama-prism`（PrismML llama.cpp fork，HEAD `43f31f400`，build `b12262-43f31f400`） |
 | 二进制 | `D:\llama-prism\build\bin\Release\{llama-perplexity, llama-cli, llama-bench, llama-server}.exe` |
-| 模型目录 | `D:\llama-prism\Bonsai` |
-| 评测产物 | `D:\llama-prism\Bonsai\kld` |
+| 模型目录 | `D:\llama-prism\Bonsai`（体积大，不进文档目录） |
+| 评测产物 | `D:\llama-prism\Bonsai\kld`（教师 logits bin） |
 | gguf-py | `D:\llama-prism\gguf-py`（**必须**加进 `PYTHONPATH`，否则 `import gguf` 失败） |
 | 依赖 | `pyarrow` 26.0.1（读 parquet）、`numpy` |
+
+## 0.1 目录布局（v5.0 起）
+
+v5.0 把全部数据与脚本从工作目录搬进了项目，模型仍留在 `D:\llama-prism\Bonsai`（几十 GB，不进文档目录）：
+
+```text
+<项目根>\
+├── README-24B.md / README-24B-EN.md      模型卡
+├── TECHNICAL_REPORT_CN.md / _EN.md       技术报告（§28 = 终局四问）
+├── bonsai25_pruning_report.md            总报告（§32 = 终局四问）
+├── REPRODUCTION.md                       本文件
+├── data\
+│   ├── corpora\      wiki.test.raw（1,292,013 B）、hellaswag_val_full.txt（7,770,677 B）
+│   ├── mmlu\         mmlu_all_test.parquet（14,042 题）、mmlu_subjects.csv（57 学科分类）、
+│   │                mmlu_*.json（逐题预测，14 个检查点）、mmlu_*.txt（汇总）
+│   ├── hellaswag\    hs2_*.txt（1204 题逐题累计正确率）
+│   ├── rp\           roleplay-bench：README、seeds、adversarial_seeds、rubric、runs\*.json
+│   ├── probes\       stop3.jsonl（1454 有效行）、ingen.jsonl、sharp.jsonl
+│   │   └── voided\   作废两版数据，**禁止引用**（见该目录 README）
+│   ├── style\        style2_*.json（风格探针，5 个检查点 × 40 条）
+│   └── toolbench\    results_*.json（工具调用 26 题）
+└── scripts\
+    ├── gguf_prune.py / lora_prune.py / lora_validate.py     构建与校验
+    ├── mmlu_score.py / mmlu_subjects.py / prune_search.py   评测
+    ├── run_*.ps1                                            批处理（本轮实际使用）
+    ├── pathprobe\ rpbench\ styleprobe\ toolbench\           分析与探针
+    ├── voided\     作废方法的脚本（保留以便解释 voided 数据）
+    └── _tools\     文档加工用的一次性小工具
+```
+
+脚本内的路径已按此布局改写，直接 `python <项目根>\scripts\...` 即可运行；只依赖 `PYTHONPATH` 与 `D:\llama-prism` 的二进制和模型。
 
 每次新开 PowerShell 都要先：
 
 ```powershell
 Set-Location 'D:\llama-prism'
 $env:PYTHONPATH = 'D:\llama-prism\gguf-py'
+$root = 'C:\Users\Administrator\Documents\Bonsai 2.5 PTQ_1 ITEM'
 ```
 
 两个长跑注意点（都是实测踩出来的）：
@@ -227,16 +260,16 @@ python gguf_prune.py Bonsai\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf Bonsai\Ternary-Bo
 
 ```powershell
 $u = 'https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/wikitext-2-raw-v1/test-00000-of-00001.parquet'
-Invoke-WebRequest -Uri $u -OutFile 'D:\llama-prism\Bonsai\wikitext-test.parquet' -UseBasicParsing
+Invoke-WebRequest -Uri $u -OutFile "$root\data\corpora\wikitext-test.parquet" -UseBasicParsing
 ```
 
 ```python
 import pyarrow.parquet as pq
 
-t = pq.read_table(r"D:\llama-prism\Bonsai\wikitext-test.parquet")
+t = pq.read_table(r"C:\Users\Administrator\Documents\Bonsai 2.5 PTQ_1 ITEM\data\corpora\wikitext-test.parquet")
 lines = t.column("text").to_pylist()
 txt = "\n".join(lines)
-open(r"D:\llama-prism\Bonsai\wiki.test.raw", "w", encoding="utf-8", newline="\n").write(txt)
+open(r"C:\Users\Administrator\Documents\Bonsai 2.5 PTQ_1 ITEM\data\corpora\wiki.test.raw", "w", encoding="utf-8", newline="\n").write(txt)
 print("rows", len(lines), "bytes", len(txt.encode()))
 ```
 
@@ -244,64 +277,41 @@ print("rows", len(lines), "bytes", len(txt.encode()))
 
 ```powershell
 Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/klosax/hellaswag_text_data/main/hellaswag_val_full.txt' `
-  -OutFile 'D:\llama-prism\Bonsai\hellaswag_val_full.txt' -UseBasicParsing
+  -OutFile "$root\data\corpora\hellaswag_val_full.txt" -UseBasicParsing
 ```
 
 ---
 
-## 3. MMLU 题库构建（固定 500 题）
+## 3. MMLU 500（现行口径：parquet + `/completion` logprobs）
 
-`llama-perplexity --multiple-choice` 吃的是自定义二进制题库，没有官方转换脚本，得自己拼。格式（全部小端）：
+**旧口径已作废。** 早先用 `llama-perplexity --multiple-choice` + 自建二进制题库（`mmlu500_mc.bin`，287,596 B）。问题在读取端：Windows 文本模式下 0x1A / CRLF 会把题库截断，同一文件在不同机器上被读成不同题数，旧的 MMLU 绝对值一律不能引用（见报告 §23）。二进制题库与那段构建代码已随作废一并删除，不再保留。
 
-```
-uint32 n_task
-uint32 task_pos[n_task]        # 每个任务在流里的绝对字节偏移
-per task:
-  string question              # uint32 长度 + UTF-8 字节
-  uint32 n = 4
-  string answers[4]
-  int32  labels[4]             # 正确项为 1
-  uint32 0                     # 空 mc2（本评测不用）
-```
+现行做法不落任何二进制资产：直接读 parquet，把每题四个选项写成 `A. / B. / C. / D.` 的 prompt，走 `/completion` 取 `n_probs=20`，用 `exp(logprob)` 比较四个单字母 token 的概率，取最大者。与 `--multiple-choice` 的长度归一化似然在本 tokenizer 上等价，因为字母恒为单 token。
 
-```python
-import pyarrow.parquet as pq, struct, random
+```powershell
+# 起服务（每题一次前向，不生成）
+& 'D:\llama-prism\build\bin\Release\llama-server.exe' `
+  -m 'D:\llama-prism\Bonsai\Ternary-Bonsai-2.5-24B-PTQ1_0.gguf' --alias v1 `
+  -c 4096 -np 1 -ngl 99 -fa on -t 6 --jinja `
+  --chat-template-file 'D:\llama-prism\jinja\cot_off.jinja' `
+  --api-key sk-bonsai-local --port 8080
 
-src = r"D:\llama-prism\Bonsai\mmlu_test.parquet"
-out = r"D:\llama-prism\Bonsai\mmlu500_mc.bin"
-N = 500
-t = pq.read_table(src)
-qs = t.column("question").to_pylist()
-chs = t.column("choices").to_pylist()
-ans = t.column("answer").to_pylist()
-idx = list(range(len(qs))); random.Random(42).shuffle(idx); sel = sorted(idx[:N])
-L = ["A", "B", "C", "D"]
-
-def s(x):
-    b = x.encode("utf-8"); return struct.pack("<I", len(b)) + b
-
-tasks = []
-for i in sel:
-    prompt = ("The following are multiple choice questions (with answers).\n\n"
-              + qs[i].strip() + "\n"
-              + "\n".join(f"{L[k]}. {chs[i][k]}" for k in range(4))
-              + "\nAnswer:")
-    body = s(prompt) + struct.pack("<I", 4) + b"".join(s(L[k]) for k in range(4))
-    body += struct.pack("<4i", *[1 if k == int(ans[i]) else 0 for k in range(4)]) + struct.pack("<I", 0)
-    tasks.append(body)
-
-n = len(tasks); base = 4 + 4 * n; pos = []; cur = base
-for tb in tasks:
-    pos.append(cur); cur += len(tb)
-with open(out, "wb") as f:
-    f.write(struct.pack("<I", n))
-    f.write(struct.pack("<%dI" % n, *pos))
-    for tb in tasks:
-        f.write(tb)
-print("tasks", n, "bytes", cur, "first offset", pos[0])
+# 打分（500 题约 200 s）
+python "$root\scripts\mmlu_score.py" --base http://127.0.0.1:8080 --key sk-bonsai-local `
+  --data "$root\data\mmlu\mmlu_all_test.parquet" --n 500 --label v1 `
+  --out "$root\data\mmlu\mmlu_v1.json"
 ```
 
-产出固定为 287,596 B、500 题、57 学科、答案分布 110/134/118/138（种子 42，可复现）。换题量只需改 `N`，但**换了就不是同一批题，和历史数字不可比**。
+题目固定：`random.Random(42)` 洗牌后取前 500（14,042 → 500）。换 `--n` 就不是同一批题，与历史数字不可比。
+
+**题目分类**（`data\mmlu\mmlu_subjects.csv`）：57 个学科，三列 `items_total` / `items_in_500` / `share_of_500_pct`，由 `scripts\mmlu_subjects.py` 从 parquet 直接生成。500 题覆盖全部 57 个学科，但每科题数极不均：最少 1 题（astronomy / international_law / college_computer_science 等），最多 49 题（professional_law），均值 8.8。所以**学科级准确率在本题集上没有分辨率**——1 题的学科只有 0 % 或 100 %。报告里只用它列"最差学科"做定性线索，不做学科间比较。
+
+```powershell
+python "$root\scripts\mmlu_subjects.py"
+# 57 subjects, 14042 items -> ...\data\mmlu\mmlu_subjects.csv
+```
+
+判分细节：`/completion` 只返回 `logprob` 不返回 `prob`，脚本统一 `exp(logprob)`；top-20 里找不到字母的题记 `missing`，本轮 14 个检查点均为 0。
 
 ---
 
@@ -373,30 +383,32 @@ KLD 是两段式：教师先用 `--save-all-logits` 落盘一次（同语料、�
 $exe = 'D:\llama-prism\build\bin\Release\llama-perplexity.exe'
 $m   = 'D:\llama-prism\Bonsai\Ternary-Bonsai-2.5-24B-PTQ1_0.gguf'
 $dir = 'D:\llama-prism\Bonsai'
+$cor = "$root\data\corpora"
 $log = "$dir\kld"
 
 # 0) 教师 log-prob（只需一次）
-& $exe -m "$dir\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf" -f "$dir\wiki.test.raw" -c 512 --chunks 8 `
+& $exe -m "$dir\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf" -f "$cor\wiki.test.raw" -c 512 --chunks 8 `
   -ngl 99 -fa on -t 6 --save-all-logits "$log\teacher27b_c512x8.bin"
 
 # 1) PPL
-& $exe -m $m -f "$dir\wiki.test.raw" -c 512  --chunks 8 -ngl 99 -fa on -t 6 1> "$log\p512.out" 2> "$log\p512.err"
-& $exe -m $m -f "$dir\wiki.test.raw" -c 2048 --chunks 4 -ngl 99 -fa on -t 6 1> "$log\p2048.out" 2> "$log\p2048.err"
+& $exe -m $m -f "$cor\wiki.test.raw" -c 512  --chunks 8 -ngl 99 -fa on -t 6 1> "$log\p512.out" 2> "$log\p512.err"
+& $exe -m $m -f "$cor\wiki.test.raw" -c 2048 --chunks 4 -ngl 99 -fa on -t 6 1> "$log\p2048.out" 2> "$log\p2048.err"
 
 # 2) KLD + top-1 一致率
-& $exe -m $m -f "$dir\wiki.test.raw" -c 512 --chunks 8 -ngl 99 -fa on -t 6 `
+& $exe -m $m -f "$cor\wiki.test.raw" -c 512 --chunks 8 -ngl 99 -fa on -t 6 `
   --kl-divergence --kl-divergence-base "$log\teacher27b_c512x8.bin" 1> "$log\kld.out" 2> "$log\kld.err"
 
-# 3) HellaSwag 400（种子在源码里写死，三档必然同题）
-& $exe -m $m -f "$dir\hellaswag_val_full.txt" --hellaswag --hellaswag-tasks 400 `
+# 3) HellaSwag（种子在源码里写死，同批必然同题；1204 = 全集）
+& $exe -m $m -f "$cor\hellaswag_val_full.txt" --hellaswag --hellaswag-tasks 1204 `
   -c 1024 -ngl 99 -fa on -t 6 1> "$log\hs.out" 2> "$log\hs.err"
 
-# 4) MMLU 500
-& $exe -m $m -f "$dir\mmlu500_mc.bin" --multiple-choice --multiple-choice-tasks 500 `
-  -c 1024 -ngl 99 -fa on -t 6 1> "$log\mc.out" 2> "$log\mc.err"
+# 4) MMLU 500 —— 现行口径走 llama-server，见 §3
+python "$root\scripts\mmlu_score.py" --base http://127.0.0.1:8080 --key sk-bonsai-local `
+  --data "$root\data\mmlu\mmlu_all_test.parquet" --n 500 --label v1 `
+  --out "$root\data\mmlu\mmlu_v1.json"
 ```
 
-时长参考（RTX 4060 Laptop 8 GB）：PPL512 约 20 s、PPL2048 约 35 s、KLD 约 20 s、HellaSwag 400 约 300 s、MMLU 500 约 200 s。
+时长参考（RTX 4060 Laptop 8 GB）：PPL512 约 20 s、PPL2048 约 35 s、KLD 约 20 s、HellaSwag 1204 约 300 s、MMLU 500 约 200 s（走 llama-server，逐题一次前向）。
 
 ### 5.2 整批脱离前台运行
 
@@ -429,7 +441,7 @@ $bench = 'D:\llama-prism\build\bin\Release\llama-bench.exe'
 $dir = 'D:\llama-prism\Bonsai'
 $log = Join-Path $dir 'kld'
 $m   = Join-Path $dir 'Ternary-Bonsai-2.5-54L-b2_12-PTQ1_0.gguf'
-$cor = Join-Path $dir 'wiki.test.raw'
+$cor = Join-Path $root 'data\corpora\wiki.test.raw'
 $done = Join-Path $log 'b2_12_done.txt'
 Remove-Item $done -ErrorAction SilentlyContinue
 
@@ -446,12 +458,10 @@ $sw.Restart()
 "kld exit=$LASTEXITCODE elapsed=$([int]$sw.Elapsed.TotalSeconds)s" | Add-Content $done
 
 $sw.Restart()
-& $exe -m $m -f (Join-Path $dir 'hellaswag_val_full.txt') --hellaswag --hellaswag-tasks 400 -c 1024 -ngl 99 -fa on -t 6 1> (Join-Path $log 'hs_b2_12.out') 2> (Join-Path $log 'hs_b2_12.err')
+& $exe -m $m -f (Join-Path $root 'data\corpora\hellaswag_val_full.txt') --hellaswag --hellaswag-tasks 1204 -c 1024 -ngl 99 -fa on -t 6 1> (Join-Path $log 'hs_b2_12.out') 2> (Join-Path $log 'hs_b2_12.err')
 "hellaswag exit=$LASTEXITCODE elapsed=$([int]$sw.Elapsed.TotalSeconds)s" | Add-Content $done
 
-$sw.Restart()
-& $exe -m $m -f (Join-Path $dir 'mmlu500_mc.bin') --multiple-choice --multiple-choice-tasks 500 -c 1024 -ngl 99 -fa on -t 6 1> (Join-Path $log 'mc_b2_12.out') 2> (Join-Path $log 'mc_b2_12.err')
-"mmlu exit=$LASTEXITCODE elapsed=$([int]$sw.Elapsed.TotalSeconds)s" | Add-Content $done
+# MMLU 走 llama-server，不在这一批里；单独起服务后跑 §3 的命令
 
 $sw.Restart()
 & $bench -m $m -m (Join-Path $dir 'Ternary-Bonsai-2.5-24B-PTQ1_0.gguf') -p 512 -n 128 -ngl 99 -fa 1 -r 3 1> (Join-Path $log 'bench_b2_12.out') 2> (Join-Path $log 'bench_b2_12.err')
@@ -464,7 +474,7 @@ $sw.Restart()
 Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','D:\llama-prism\_run_b2_12.ps1') -WorkingDirectory 'D:\llama-prism' -WindowStyle Hidden
 ```
 
-实测耗时（54L，同样 4060 Laptop）：`ppl512 20s / ppl2048 24s / kld 15s / hellaswag 286s / mmlu 186s / bench 46s`，整批约 9.6 分钟。层数少 → KLD 比 56 层快，HellaSwag 反而与 56 层持平（批大小固定，跟层数线性相关的那部分被评估框架开销盖住）。
+实测耗时（54L，同样 4060 Laptop）：`ppl512 20s / ppl2048 24s / kld 15s / hellaswag 286s / bench 46s`，这一批约 6.5 分钟；MMLU 500 另计约 186 s。层数少 → KLD 比 56 层快，HellaSwag 反而与 56 层持平（批大小固定，跟层数线性相关的那部分被评估框架开销盖住）。
 
 ### 5.5 结果怎么取
 
@@ -472,8 +482,9 @@ Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile','-ExecutionPolicy','
 | :--- | :--- |
 | PPL | `.out` 最后一行形如 `[1]7.47,[2]10.47,...`，**末项即总 PPL**；不要拿均值 |
 | KLD / top-1 | `grep 'Mean    KLD'` 与 `'Same top p'` 两行 |
-| HellaSwag / MMLU | 末行形如 `400  69.25000000%  [64.56%, 73.57%]` / `500  60.60000000`；第二列是准确率，HellaSwag 自带 Wilson 区间，MMLU 需要自己算（§4） |
-| 计数 | MMLU 的百分比反推答案数（`round(0.606*500)=303`），或看 `.err` |
+| HellaSwag | 末行形如 `1204  70.43000000%  [67.83%, 72.94%]`；第二列是准确率，自带 Wilson 区间 |
+| MMLU | 不看日志，直接读 `data\mmlu\mmlu_<label>.json` 的 `correct` / `acc`，逐题在 `rows[]` 里（含 `ok` 与四项概率），配对检验直接用它 |
+| 计数 | `round(acc% × n / 100)` 可反推题数；MMLU 另看 `missing` 字段（应为 0） |
 | 吞吐 | `bench_*.out` 里按行 `size` 列区分模型（同一批里 GiB 不同） |
 
 ---
@@ -508,6 +519,8 @@ Copy-Item 'D:\llama-prism\build\bin\Release\llama-perplexity.exe' 'D:\llama-pris
 cmake --build D:\llama-prism\build --config Release --target llama-perplexity -- /m /v:m
 ```
 
+**这条补丁就是 MMLU 绝对值作废的根因记录**：同一个 `.bin` 在打了补丁与没打补丁的机器上被读成不同题数，于是"60.60 %"这类数字无法跨机器复现。补丁本身能修好读取，但已经跑过的旧结果无法回填，v5.0 起 MMLU 直接换到 `/completion`（§3），不再走 `-f`、不再落二进制题库。补丁保留只对纯文本语料有意义——`wiki.test.raw` 与 `hellaswag_val_full.txt` 都是 LF、不含 `0x1A`，加不加结果一致。
+
 ---
 
 ## 7. 生成侧抽查（模型是否真的能用）
@@ -521,27 +534,67 @@ cmd /c "`"$cli`" -m D:\llama-prism\Bonsai\X.gguf -ngl 99 -fa on -c 2048 -n 48 --
 
 ---
 
-## 8. 未收录：LoRA 重映射脚本
+## 8. `lora_prune.py` —— 把 LoRA 重映射到剪枝后的层表
 
-`lora_remap.py` 在原实验目录被清理时一起丢了，本轮没有重新实现（没有上游 adapter 文件可验证，写了也是未测代码）。方法本身完整记录在报告 §14，字段清单如下，需要时按 `gguf_prune.py` 的同一套 reader/writer 改写：
+v5.0 补上了上一版缺失的这一环。适配器按块存储（`blk.N.<proj>.weight.lora_{a,b}`），所以剪枝后要改的只有块号：存活块按 `gguf_prune.py` 的同一套规则重编号，被删块的两个站点丢弃，张量字节原样复制。
 
-- **张量**：上游 rank-1 残差投影，64 层 × 2 站点 × (`lora_a`, `lora_b`) = 256 张量 / 128 站点；被删层的两个站点丢弃，存活站点按新下标重编号。
-- **元数据**：`general.name`、`prism.abliterate.base_gguf`、`prism.abliterate.base_sha256`、`prism.abliterate.sites`（站点数 128 → 112/104）。
-- **强度**：站点数等比线性衰减，等效上游 1.25 的强度是 `1.25 × 128 / 站点数`，24B 取 1.43、22B 取 1.54；CLI 语法 `--lora-scaled "FILE:SCALE"`。
-- **不需要重算**：站点 A 矩阵由该层自身折叠权重导出，剪枝是字节搬运，存活层权重数值未变，A/B 仍然精确。
+```powershell
+# n2（Terse）
+python "$root\scripts\lora_prune.py" 'D:\Download\Ternary-Bonsai-2.5-27B-Uncensored-LoRA.gguf' `
+  'D:\llama-prism\Bonsai\Ternary-Bonsai-2.5-24B-Terse-Uncensored-LoRA.gguf' `
+  --drop 9,10,15,16,17,28,31,46 --name 'Ternary-Bonsai-2.5-24B-Terse-Uncensored-LoRA' `
+  --base 'Ternary-Bonsai-2.5-24B-Terse-PTQ1_0.gguf' --sha aa1ac7a0...
+
+# m1p（Flat）
+python "$root\scripts\lora_prune.py" 'D:\Download\Ternary-Bonsai-2.5-27B-Uncensored-LoRA.gguf' `
+  'D:\llama-prism\Bonsai\Ternary-Bonsai-2.5-24B-Flat-Uncensored-LoRA.gguf' `
+  --drop 9,10,15,16,17,31,45,46 --name 'Ternary-Bonsai-2.5-24B-Flat-Uncensored-LoRA' `
+  --base 'Ternary-Bonsai-2.5-24B-Flat-PTQ1_0.gguf' --sha e6da2b8f...
+```
+
+写进适配器的元数据：`general.name`、`prism.abliterate.base_gguf`、`base_sha256`、`sites`（站点数）。其余 KV（方向文件、sha、row、basis、target_layers）原样继承。
+
+**验证方法（可复用）**：用 `--drop 9,10,15,16,17,28,29,31` 从同一个 27B 适配器重建 v1 的 LoRA，与已发布文件逐张量比对——224 个张量名与字节全等、14 个 KV 全等，仅 KV 排布顺序不同（所以文件 sha 不同、内容相同）。这条重建是 n2 / m1p 两份产物的正确性依据。
+
+```powershell
+$env:PYTHONPATH='D:\llama-prism\gguf-py'
+python "$root\scripts\lora_cmp.py" '<已发布 v1 LoRA>' '<重建的 v1 LoRA>'
+python "$root\scripts\lora_validate.py"   # 三个模型：块数、attn_output↔full、ssm_out↔linear、sites
+```
+
+`lora_validate.py` 的三条断言（全部通过，均 112 站点 / 224 张量）：
+
+- 适配器块数 = 检查点 `block_count`（56）；
+- 带 `attn_output` 的块集合 = `recurrent_layers` 里为 0 的块（14 个）；
+- 带 `ssm_out` 的块集合 = 为 1 的块（42 个），`ffn_down` 覆盖全部 56 块。
+
+**强度**：站点数等比衰减，等效上游 1.25 的强度是 `1.25 × 128 / 站点数`；112 站点 → 1.43（三个版本同值）。CLI 语法 `--lora-scaled "FILE:SCALE"`，**路径必须相对**（盘符冒号会破坏 `FNAME:SCALE` 解析），工作目录设在模型目录。
 
 ---
 
 ## 9. 复现清单（从零到一套数）
 
 ```text
-1) 环境：$env:PYTHONPATH='D:\llama-prism\gguf-py'；确认 build\bin\Release 下的 exe 可用
-2) 语料：§2 重建 wiki.test.raw（1,292,013 B）+ 下载 hellaswag_val_full.txt
-3) 题库：§3 生成 mmlu500_mc.bin（287,596 B）
+1) 环境：$env:PYTHONPATH='D:\llama-prism\gguf-py'；确认 build\bin\Release 下的 exe 可用；
+   $root 指向项目根（数据与脚本都在里面）
+2) 语料：§2 重建 data\corpora\wiki.test.raw（1,292,013 B）+ 下载 hellaswag_val_full.txt
+3) 题目：直接读 data\mmlu\mmlu_all_test.parquet（14,042 题，种子 42 取前 500）；
+   学科分类 = scripts\mmlu_subjects.py → mmlu_subjects.csv
 4) 教师：llama-perplexity --save-all-logits → teacher27b_c512x8.bin（约 1.0 GB）
 5) 剪枝：§1 对每个候选清单跑 gguf_prune.py，记录 sha256 与张量数
-6) 验收：llama-cli 单轮生成 → §5.4 整批（PPL 512/2048 → KLD → HellaSwag → MMLU → bench）→ §5.5 取数
-7) 统计：§4 出 Wilson CI、配对 McNemar、未配对 z；同题同序优先配对
+6) LoRA：§8 用 lora_prune.py 按同一层表重映射，lora_validate.py 校验三条断言
+7) 验收：llama-cli 单轮生成 → §5.4 整批（PPL 512/2048 → KLD → HellaSwag → bench）
+        → §3 起服务跑 MMLU 500 → §5.5 取数
+8) 统计：§4 出 Wilson CI、配对 McNemar、未配对 z；同题同序优先配对
+9) RP 与停走：rpbench\rpbench.py（RP_PENALTY 环境变量）→ pathprobe\analyze_stop3.py、
+   analyze_ingen.py、sharp_sum.py 复核 §27 / §28
 ```
 
 单档全流程实测预算：构建 20 s + 六项约 9.6 分钟（54L），56 层约 10.5 分钟，52 层约 11 分钟——一轮完整对照（教师 + 三个候选）不到一小时。
+
+## 10. 归档说明
+
+- **数据**：`data\` 下按来源分目录。`data\probes\voided\` 是两版作废的停走探针数据，**禁止引用**（目录内有 README 说明作废原因）。
+- **脚本**：`scripts\` 下按用途分子目录；`scripts\voided\` 是作废方法对应的脚本，只为解释 voided 数据保留；`scripts\_tools\` 是文档加工用的一次性小工具。
+- **未清理的大件**：`D:\llama-prism\Bonsai\` 保留教师 27B、三个发布版、三份 LoRA、54L b2_12（§27 的 54 层对照点）与 Bonsai 2 的 2B/4B/9B 旧档。
+- **已清理**：`Bonsai\test\` 下 6 个失败候选（n1、n4、c1、c3 为独立副本，n2/m1p 为已发布文件的硬链接），共 29.7 GB 逻辑体积；22B 本体在更早一轮已删除，只剩孤儿 LoRA。
