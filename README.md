@@ -2,7 +2,7 @@
 
 > Base: `prism-ml/Ternary-Bonsai-2.5-27B-gguf` (PTQ1_0, 64 layers, 26.90 B, 5.58 GiB)
 
-> Deliverables: 24B (56 layers), 22B (52 layers), plus abliterated LoRA adapters remapped for each
+> Deliverables: 24B (56 layers, three voices: v1 / Terse / Flat); 22B (52 layers, historical), the 54-layer scatter point, and abliterated LoRA adapters
 
 > Environment: Windows / i7-12650H / 15.8 GB RAM / RTX 4060 Laptop 8 GB
 
@@ -10,7 +10,7 @@
 
 > Corpus: wikitext-2-raw v1 test split
 
-> Date: 2026-12-02 (v3) | Addendum: 2026-12-02 (v3.2, §19 whole-cycle selection, §20 deeper scatter) | Addendum: 2026-12-03 (v4, §21 eight-layer neighbourhood search, §22 52-layer relocation test, §23 MMLU protocol rebuild)
+> Date: 2026-12-02 (v3) | Addendum: 2026-12-02 (v3.2, §19 whole-cycle selection, §20 deeper scatter) | Addendum: 2026-12-03 (v4, §21 eight-layer neighbourhood search, §22 52-layer relocation test, §23 MMLU protocol rebuild) | Addendum: 2026-12-03 (v4.5, §24 capability re-check of the 8-deletion band, §25 style probe, §26 teacher control for repetition; release extended to three builds) | Final: 2026-12-03 (v5.0, §28 the four closing questions; LoRA adapters for all three builds; research concluded)
 
 ---
 
@@ -32,7 +32,9 @@
 | MMLU 500 (zero-shot, v4 protocol) | 78.00% | 67.80% | 56.80% |
 | ~~MMLU 500 (v3 protocol, withdrawn)~~ | ~~71.40%~~ | ~~67.80%~~ | ~~59.40%~~ |
 
-Nine conclusions:
+Twelve conclusions:
+
+> **Scope.** Every model, every number and every conclusion in this report applies to **PTQ1_0 (1.58 bpw ternary blocks + Hadamard rotation) only**. No other quantisation of the same base — bf16, Q8_0, Q4 — was tested, and no teacher other than this Bonsai 2.5 release was. Consequently: (a) "eight deletions is the ceiling of this budget" is a ceiling *on PTQ1_0* and may move under a different weight format; (b) distribution-level readings (PPL, KLD, top-1 agreement) are meaningful only for the ternary format; (c) "this family" in the repetition discussion means "ternary at 1.58 bpw", not Qwen3.5 itself — see §26.5.
 
 1. Size and throughput are a net win, and the long-context cost also drops. 24B saves 11.3% of size and decodes 21.1% faster; 22B saves 17.0% and is 26.1% faster. The part of the KV that grows with length hangs only on full-attention layers: the teacher has 16 (3, 7, …, 63), and both pruned models keep 14 — two of the eight removed layers, 15 and 31, are exactly full-attention layers, so their removal is not "two ordinary layers fewer". Per-token long-context KV cost is therefore below the teacher, not merely equal. VRAM footprint and maximum runnable length are **not** claimed this round.
 
@@ -51,6 +53,14 @@ Nine conclusions:
 8. No better solution exists inside the 8-layer budget; 24B is a valid point on that budget, not the only one. (v4, §21.) Two search rounds, 14 candidates: all six PPL-guided candidates lose to 24B (the only one that beat it on PPL, `c3`, drops 2 pp of HellaSwag), and the eight capability-guided candidates (1204 tasks) span +4 to −18 tasks, all inside the 1.9 pp standard error. The one reproducible signal is that **full-attention layer 31 must not be moved** (swapping it for 27, 43 or 47 costs −18 tasks three times out of three). Relocating one or two layers into Z4 at the same budget is an equivalence, not an improvement (MMLU 346 vs 339, p = 0.54).
 
 9. The 52-layer tier cannot be rescued; 22B failed by overspending the budget, not by picking the wrong layers. (v4, §22.) Moving all four of 22B's excess layers out of Z3 into the four cheapest Z4 SSM layers (`p52_v1z4`: 52 layers, 12 removals, 14 full-attention) gives MMLU 59.40%, HellaSwag 67.36% — 8.40 / 3.07 pp below 24B (both significant) and only 2.60 / 1.08 pp above 22B (neither significant; MMLU 69 : 56, p = 0.28). The Z3 dose–response is worth 2.6 pp; the main 8.4 pp gap is caused by removing 12 layers at all.
+
+10. The 8-deletion equivalence class holds exactly five points, and HellaSwag can only act as a gate. (v4.5, §24.) After rebuilding `n1`–`n8` and scoring them on MMLU, `24B`, `n1` (345), `n2` (342), `m1p` (346) and `n4` (335) are pairwise indistinguishable (p ≥ 0.51); `n8` (−15, p = 0.040) and `p55` (−17, p = 0.012) fall significantly behind. At 500 questions the resolution is ±3 pp, so `n1`'s +6 and `n4`'s −4 cannot be separated. Across nine same-budget points Spearman ρ between HS and MMLU is only **0.243**: HS has no ranking power inside the band, and every future "equivalent" claim must carry a paired MMLU test.
+
+11. Equivalent variants differ in cadence, not knowledge — measurably so. (v4.5, §25.) A 200-word probe (8 openers × 5 samples, paired by opener) shows `n2` stopping 47 words earlier on every opener (8/8) with dialogue share 0.12 against 0.17, `m1p` at sentence length 10.3 against 11.6 (8/8) with the flattest rhythm (8/8) and zero em dashes in 40 samples, `n4` closest to 24B and `n1` in between. Three voices are released on that basis: v1 (baseline), n2 (Terse) and m1p (Flat). At 200 words peak 4-gram repetition is 0 for all five — short-form probes cannot see the loop.
+
+12. Repetition is not caused by layer deletion; the teacher repeats too, and ends mid-sentence more often. (v4.5, §26.) Putting the unpruned 64-layer ternary teacher through the same 20 seeds, template and temp 0.9 produces the isomorphic "didn't + negation" template by turn 5–6 (`Ren didn't answer` / `Ren didn't move their hand`), at essentially the same point 24B reaches it. Over 17 valid sessions: teacher mid-sentence EOS **28.3%** (51/180) with 11 looping turns in 4 sessions; 24B 9.9% (21/212) with 7 turns in 4 sessions; 22B 24.5% (52/212) with 39 turns in 11 sessions. (§27 then localises the mechanism: the teacher's floor at false sentence ends is roughly twice 24B's, while the probability at a real turn end is identical.) Neither pathology is created by deletion, and **neither tracks depth monotonically** — the teacher is worse than 24B on both, and 24B is the cleanest of the three. §27 localises why: deletion lowers the EOS floor at false sentence ends (0.095 → 0.052) while the probability at a real turn end is identical across all five checkpoints (0.77–0.84), so this is not a capability advantage and is not used as a selling point. **Limitation**: the control is the ternary 27B, not the original bf16 weights, so it falsifies "deletion caused it" but cannot separate "quantisation" from "base model".
+
+**Release scope (v5.0).** Three builds ship: `Ternary-Bonsai-2.5-24B-PTQ1_0.gguf` (v1, the baseline voice and the only build with a full RP-Bench run), `-Terse-PTQ1_0.gguf` (n2) and `-Flat-PTQ1_0.gguf` (m1p). All three remove 8 layers, keep 56, and keep 14 full-attention layers; only the layer table differs, and all three sit in the equivalence class of conclusion 10. Each build ships with an abliterated LoRA re-projected onto its own layer table (`-Terse-Uncensored-LoRA` / `-Flat-Uncensored-LoRA`), so users no longer have to remap one themselves. 22B stays withdrawn.
 
 ---
 
@@ -829,3 +839,302 @@ python mmlu_score.py --label <name> --n 500 --out mmlu_<name>.json
 ```
 
 **Limitations**: single-letter scoring gives no credit for "right answer, written out"; zero-shot absolutes are not comparable to 5-shot leaderboards; the two protocols are not interchangeable, and cross-protocol comparison is only valid as "delta relative to 24B".
+
+---
+
+## 24. Capability Re-check of the 8-Deletion Band: HellaSwag Is a Blunt Instrument (v4.5)
+
+### 24.1 Why the re-check was necessary
+
+Of the 14 candidates in §21, only `m1p` and `p55_v1plus46` had MMLU scores; `n1`–`n8` had HellaSwag 1204 only. But §22's `p55` had already shown that HS is insensitive to knowledge damage: MMLU −3.40 pp at p = 0.0125 while HS moved by −0.33 pp. The claim "all 14 candidates are capability-equivalent" therefore rested on half the evidence: for the n-series, "HS does not drop" and "capability does not drop" were not the same statement.
+
+Every n-candidate was rebuilt (20 s each) and scored on MMLU 500 under exactly the §23 protocol.
+
+### 24.2 Gate and protocol
+
+- Following the gate we adopted, candidates below 70% HS were not scored: `n3` and `n7` (830 / 1204 = 68.9%) remain untested. `n8` (837) had already finished before the gate took effect and is kept as a negative control.
+- MMLU 500 runs server-side on logprobs, 198–225 s per model. Pairwise tests use the exact McNemar binomial; intervals are approximated from discordant counts.
+
+### 24.3 Results
+
+| Candidate | Exchange vs 24B | HS 1204 | MMLU 500 | Δ items | win : lose | p | 95% CI on Δ |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **24B (v1)** | — | 848 (70.43%) | **339 (67.80%)** | — | — | — | — |
+| `n1` | −28 +46 | 846 | 345 (69.00%) | +6 | 32 : 26 | 0.51 | −9 … +21 |
+| `n2` | −29 +46 | 852 | 342 (68.40%) | +3 | 36 : 33 | 0.81 | −13 … +19 |
+| `m1p` | −28 −29 +45 +46 −31 | 840 | 346 (69.20%) | +7 | 52 : 45 | 0.54 | −12 … +26 |
+| `n4` | −16 +46 | 846 | 335 (67.00%) | −4 | 23 : 27 | 0.67 | −18 … +10 |
+| `n5` | −16 +14 | 843 | 334 (66.80%) | −5 | 13 : 18 | 0.47 | — |
+| `n6` | −15 +11 | 847 | 332 (66.40%) | −7 | 19 : 26 | 0.37 | — |
+| `n8` | −31 +47 | **837 (69.52%)** | 324 (64.80%) | **−15** | 16 : 31 | **0.040** | −28 … −2 |
+| `p55` (9 deletions) | +46 | 844 | 322 (64.40%) | −17 | 12 : 29 | 0.012 | −29 … −5 |
+
+`n1`, `n2` and `n4` are three arms of one experiment: each keeps one of layers 16 / 28 / 29 from 24B's deletion set and pays for it by also dropping 46. They differ by a single layer.
+
+### 24.4 Readings
+
+1. **The equivalence class shrinks from 14 candidates to five: `24B`, `n1`, `n2`, `m1p`, `n4`.** The first four have non-negative deltas with pairwise p ≥ 0.51; `n4` is nominally −4 but its interval covers +10, so it cannot be separated either. `n5` and `n6` are nominally negative without reaching significance and count only as reserves.
+2. **500 questions resolve ±3 pp.** `n1`'s +6 and `n4`'s −4 have largely overlapping intervals — "n1 is better than n4" is not a statement this sample size supports. Only two tiers separate: the cluster around 24B, and `n8` / `p55`.
+3. **HS bluntness is quantified for the first time.** Across nine same-budget points (excluding the cross-budget `p52`), Spearman ρ between HS and MMLU is **0.243**; including `p52` it is 0.45. HS spans 41 points and MMLU spans 49, and inside the band they are nearly uncorrelated. **HS is a gate, not a criterion.**
+4. **The gate is necessary, not sufficient.** `n8` at 69.52% HS is the only significantly worse candidate (−15, p = 0.040), so the gate does catch real damage. But `p55` at 844 (70.10%) still loses 17 items at p = 0.012: passing the gate does not guarantee safety.
+5. Methodological consequence: any future claim of capability equivalence must carry a paired MMLU test. An HS-only comparison counts as unfinished.
+
+---
+
+## 25. Style Probe: Equivalent Variants Do Differ, and the Difference Lives in Cadence (v4.5)
+
+### 25.1 Why the first version was discarded
+
+The first design used 10 neutral openers × 6 samples with a system prompt of "write three or four sentences". All 60 outputs stopped at 38 words and 2.6 sentences: sentence length 13.3–14.8, dialogue share 0–3%, zero em dashes, 4-gram self-repeat 0.000, negation-initial 0 — every model inside the noise. The cause was not "no difference" but the prompt pinning output to the floor of the instruction: the probe measured obedience, not voice. **A tightly constrained probe has no resolution.**
+
+### 25.2 Protocol, second version
+
+| Item | Setting |
+| :--- | :--- |
+| Openers | 8: five neutral scenes plus three taken from RP seeds that actually looped |
+| System prompt | `Continue the scene in about 200 words. Third person past tense. Include both dialogue and physical action.` |
+| Sampling | temp 0.9 / top_p 0.95 / max 360 tokens, `cot_off.jinja`, q8_0 KV |
+| Scale | 40 generations per model, 5 models, 322–398 s per model |
+| Statistics | paired by opener (8 pairs); report mean difference and how many openers agree in direction |
+
+### 25.3 Results (v1 as baseline)
+
+| Metric | 24B | `n2` | `n1` | `n4` | `m1p` | Paired agreement |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| Mean words | 205 | **158** | 191 | 183 | 182 | n2 shorter in 8/8 |
+| Sentence length | 11.64 | 11.66 | 11.14 | 11.16 | **10.28** | m1p shorter in 8/8 |
+| SD of sentence length | 6.30 | 5.40 | 5.39 | 5.25 | **4.90** | m1p flatter in 8/8 |
+| Em dashes / 1k words | 0.50 | 0.72 | 0.14 | 0.61 | **0.00** | n1 and m1p lower in 8/8 |
+| Dialogue word share | 0.17 | **0.12** | 0.16 | 0.16 | 0.15 | n2 lower in 7/8 |
+| Peak 4-gram repeat | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | no difference |
+| Negation-initial share | 0.04 | 0.05 | 0.03 | 0.03 | 0.03 | no difference |
+
+### 25.4 Readings
+
+1. **`n2` is short**: it stops 47 words earlier on every single opener and writes less dialogue. It is the only build with a systematic deviation in output length.
+2. **`m1p` is flat**: shortest sentences, most uniform rhythm (lowest SD, 8/8), and not one em dash in 40 samples. It reads as staccato narration.
+3. **`n4` is 24B's twin**: em dashes 0.61 vs 0.50, dialogue 0.16 vs 0.17, sentence length within 0.47. A clean control, but pointless as a second product.
+4. **`n1` sits close to 24B**, distinguishable only by fewer em dashes (0.14, 8/8).
+5. **Nothing loops at 200 words.** Peak 4-gram repeat is 0.000 for all five and duplicate sentence openings sit near 1%: repetition is strictly a long-horizon phenomenon, invisible to a short-form probe and no substitute for an RP run.
+
+### 25.5 Limitations
+
+- Small: 8 openers × 5 samples supports "there is a difference", not an interval around it.
+- Metrics cover cadence only (length, sentence size, punctuation habit, dialogue density); pronoun stability, verbal tics and emotional register are not independently quantified.
+- The gap between `n1` and `n4` is below the noise floor and cannot be ordered.
+- The probe is single-turn with no history, unlike real multi-turn RP; whether these differences are perceptible in long dialogue is unverified.
+
+---
+
+## 26. Whose Repetition Is It: Putting the 64-Layer Teacher Under the Same Pressure (v4.5)
+
+### 26.1 What was missing
+
+§14 and the roleplay section have always recorded "roleplay repeats" as a defect of 24B, but the denominator was missing: **what the undelleted teacher does under the same pressure had never been measured.** Without that control, every claim of the form "deletion caused the degradation" is unsupported — the degradation could come from deletion, from 1.58 bpw itself, or from the base model.
+
+### 26.2 Protocol
+
+| Item | Setting |
+| :--- | :--- |
+| Model | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` (64 layers / 16 full / 26.90 B), weights unmodified |
+| Seeds | the same 20 adversarial seeds used for 24B |
+| Sampling | temp 0.9, `repeat_penalty` 1.1, `cot_off.jinja`, `-c 16384`, KV q8_0 |
+| Simulator | kimi-k3 (same as 24B); **no judge** — loop turns and mid-sentence EOS are rule-based and need no LLM scoring |
+
+### 26.3 Observation
+
+The first six turns of the first seed are enough to show the shape. Where 24B produces `Ren didn't break eye contact.` → `Ren didn't move.` → `Ren didn't pull away.`, the teacher produces:
+
+```text
+t04  Ren had already pulled their left hand back from the bar counter...
+t05  Ren didn't answer. Their right hand stayed flat on the counter...
+t06  Ren didn't move their hand. The glass sat between them...
+```
+
+The same "negated single-sentence opener plus action detail" template, at the same point (turn 5–6), differing only in content words. Eight extra layers do not get the teacher out of the attractor.
+
+All three tiers, after the full 20 seeds:
+
+| Model | Valid sessions | Turns | Mid-sentence EOS | Sessions with EOS | Loop turns / session | Sessions with loops | Mean chars |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 27B teacher (64 layers) | 17/20 | 180 | **51 (28.3%)** | 12/17 | 11 (0.65) | 4/17 | 349 |
+| 24B v1 (56 layers) | 20/20 | 212 | **21 (9.9%)** | 6/20 | 7 (0.35) | 4/20 | 322 |
+| 22B (52 layers) | 20/20 | 212 | 52 (24.5%) | 11/20 | 39 (1.95) | 11/20 | 272 |
+
+Three of the teacher's seeds aborted before the first turn (0 turns) for reasons not investigated, hence 17/20 valid sessions; all rates are computed over valid sessions.
+
+**Definition.** "Mid-sentence EOS" counts only replies that really break off mid-word — the last character is neither terminal punctuation nor the tail of a complete markdown emphasis or numeric token (`**0:21**`, `8-4-7-0-0-`, `0-9` were all previously miscounted as breaks). The earlier 11.8% / 25.5% / 30.0% figures used the looser rule and are withdrawn; under the strict rule the ordering is unchanged and the gap is in fact larger (18.4 pp between teacher and 24B, z ≈ 4.7).
+
+### 26.4 Conclusions
+
+1. **Layer deletion did not cause the repetition.** The unpruned 64-layer teacher shows an isomorphic template on the same seeds, temperature and penalty, at essentially the same point. Removing 8 layers may make it arrive slightly earlier; it does not make it happen.
+2. **This is distribution collapse in the family, not a template bug.** At 1.58 bpw ternary, long dialogue pushes sampling onto a high-probability syntactic attractor. 24B's KLD 0.2545 and 78.53% top-1 agreement say it is no longer the teacher's distribution — but **the teacher is collapsing too**, so "restore teacher behaviour" is not a fix.
+3. **Depth and collapse are not monotonic.** 22B is the worst (11/20 looping sessions, 39 turns, EOS 24.5%), but **the teacher is worse than 24B**: EOS 28.3% (51/180) against 9.9% (21/212), loop turns 11 against 7. So "more layers means less likely to get stuck" is not a statement this data supports — 24B's layer table happens to be the cleanest of the three on both counts. §27 locates the mechanism: deletion lowers the floor at **false** sentence ends, while the signal at a **real** end is untouched.
+4. **Sampling-side remedies are limited.** 24B repeated while already running `repeat_penalty` 1.1, so that knob is insufficient at the value prose can tolerate. And `didn't break eye contact` / `didn't move` / `didn't pull away` share no 4-gram — only the `Ren didn't` bigram repeats — so n-gram penalties such as DRY must be either set high enough to almost never fire or low enough to punish ordinary reuse of names and pronouns. This report makes **no claim about DRY's measured effect**; it was not tested.
+
+### 26.5 Limitations (read together with the conclusions)
+
+- **Only PTQ1_0 was tested.** This report uses one weight format from beginning to end: 1.58 bpw ternary blocks with Hadamard rotation. So "this family repeats" means "Bonsai 2.5 at ternary 1.58 bpw", **not Qwen3.5-27B**. Whether the original bf16, Q8_0 or Q4 builds behave the same way is unknown; generalising this to "Qwen3.5 repeats by design" would be overreading.
+- **The control is the ternary 27B, not the original bf16 Qwen3.5-27B.** This section can therefore falsify "deletion caused it", but **cannot separate "ternary quantisation caused it" from "the base model does this anyway"**. Splitting them requires running the official weights on the same seeds; not done here.
+- **KV cache stayed `q8_0`** (`-ctk q8_0 -ctv q8_0`) with no f16 control. KV quantisation worsens long-horizon drift, so this variable is common-mode across all roleplay conclusions.
+- **No judge was run**: this section reports only rule-decidable shape (repetition, EOS, length), not quality scores. Comparing 27B's roleplay quality side by side with 24B needs a judged run.
+- The single-seed template match is qualitative evidence. The quantitative part (looping sessions, turns, EOS share) rests on 20 seeds — enough to separate tiers, not to rank.
+
+## 27. Anatomy of the stop token: the defect is the floor at false ends, not the signal at real ones (v4.5 addendum)
+
+### 27.1 The question
+
+§26 left an unexplained observation: on identical seeds, the teacher ends mid-sentence 28.3% of the time against 24B's 9.9%, an 18.4 pp gap (z ≈ 4.7). All that could be said was that deletion did not cause it, and that it tracks neither PPL nor depth monotonically. The most natural guess — "deleting layers cut an EOS-bias pathway" — was never measured.
+
+This section asks a narrow question: **at the same position, how much probability does each checkpoint put on EOS?** If the teacher's whole curve sits high, it is "wanting to stop everywhere"; if only its real ends are higher, that is a different defect.
+
+### 27.2 Method (three iterations; the first two are void)
+
+The credibility of this section is the method, so the discarded attempts are documented.
+
+**v1 (void): truncate text at character N and replay the prefix.** This manufactures states the model never occupies — half-words (`jus`), trailing bare spaces (`just a␣`). A character sweep shows EOS probability shooting past 0.5 in exactly those states:
+
+```text
+...for just        EOS logprob  -8.54
+...for just␣       EOS logprob  -1.76
+...for just a h    EOS logprob  -0.57
+...for just a hal  EOS logprob  -0.16
+...for just a half EOS logprob  -9.29
+```
+
+**v2 (void): KV-cache reuse plus port contention.** The same position returned two different top-1 tokens (` The` and EOS); the background runner had swapped models, so foreground requests hit a different checkpoint. The whole batch was deleted.
+
+**v3 (adopted): three conditions at once.**
+
+1. **State-validity gate.** The truncated prompt is tokenised on its own and must be a strict prefix of the full prompt's token sequence; otherwise the row is marked invalid and dropped. 1454 / 1654 rows survive — **12.1% rejected**.
+2. **`cache_prompt=false` plus an alias assertion.** Before measuring, read `/props`; if `model_alias` does not match the model under test, exit. The alias is written into every row.
+3. **One independent anchor that involves no replay at all.** Generate a long reply exactly as the bench did (temp 0.9, top_p 0.95, repeat_penalty 1.1) and read the real distribution at every token.
+
+### 27.3 Observations
+
+Four position classes, EOS probability (mean / median):
+
+| Model | PPL | Random in-clause | Sentence end mid-reply (continued) | Actual mid-sentence stop | Real turn end | Discrimination margin |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| b2_12 (54L) | 11.65 | 0.005 / 0.000 | 0.099 / 0.030 | 0.168 / 0.071 | 0.675 / 0.822 | **27.2** |
+| c3 (56L) | 11.08 | 0.006 / 0.000 | 0.114 / 0.037 | 0.210 / 0.114 | 0.683 / 0.839 | 22.6 |
+| 24B v1 (56L) | 11.21 | 0.006 / 0.000 | 0.122 / 0.052 | 0.204 / 0.103 | 0.671 / 0.774 | 14.9 |
+| c1 (56L) | 11.41 | 0.009 / 0.000 | 0.145 / 0.064 | 0.218 / 0.105 | 0.705 / 0.813 | 12.8 |
+| 27B teacher (64L) | 12.15 | 0.020 / 0.001 | 0.166 / 0.095 | 0.261 / 0.167 | 0.709 / 0.770 | **8.1** |
+
+"Discrimination margin" = median at real turn ends ÷ median at mid-reply sentence ends: how well the stop head separates "should stop" from "should not".
+
+Independent anchor (9 generations, ~715 tokens per model): v1's mid-clause floor averages **0.0056**, and its final token sits at a median 0.588 (56% of runs end at p > 0.5); the teacher's floor is **0.0099** with a final-token median of 0.627 (67%). Same order as the table above, so the replay-based measurement carries no systematic offset.
+
+### 27.4 Conclusions
+
+1. **The real-end signal is identical across all five.** EOS at a genuine turn end is 0.77–0.84, and the teacher and 24B are indistinguishable (0.770 vs 0.774). The teacher does not "fail to end", and deletion did not make ending harder.
+2. **The gap is the floor at false ends.** At mid-reply full stops where the text should continue, the teacher assigns 0.095, 24B 0.052, b2_12 0.030. The floor is monotone in depth: 64 layers 0.095 → 56 layers 0.037–0.064 → 54 layers 0.030. The discrimination margin falls from 27.2 to 8.1 accordingly.
+3. **Mid-sentence EOS is "a beat boundary mistaken for an ending"** — not a random tail draw, not a local spike. At the positions where replies actually break, EOS is 0.07–0.17, only slightly above the 0.03–0.10 of an ordinary full stop and far below the 0.8 of a real end. A 300-character reply contains five or six beat boundaries; a few per cent of stop probability at each accumulates into roughly 10%.
+4. **PPL is unrelated.** Across five points, Spearman ρ = 0.40 between PPL and the floor and 0.10 between PPL and the mid-sentence stop probability — and n = 5 cannot support inference anyway. b2_12 is a direct counterexample: middle PPL (11.65), lowest floor (0.030). A hypothesis formed on three checkpoints — "24B has the lowest PPL and the cleanest EOS, the teacher the highest of both, all three in the same order" — does not survive five points and is not adopted.
+5. **Correction to §26.** "Deletion cut an EOS-bias pathway" was too strong. What deletion does is lower the floor at false ends (0.095 → 0.052); the pathway to a real end is untouched.
+
+### 27.5 Limitations
+
+- **Off-policy for every model except v1.** The 25 stop positions come from 24B's text; for c3, c1, b2_12 and the teacher these are texts they would not have written, so what is measured is "how much EOS mass this checkpoint puts on 24B's prose". Same-position comparison is controlled, but it is not the same as their own generation.
+- **Five points rank, they do not test.** The depth–floor monotonicity is an observation, not an established law; the spread inside the 56-layer group (0.037–0.064) is larger than the between-depth steps, so *which* layers were removed matters as much as how many.
+- **No bf16 / Q8_0 control.** Whether the floor is a product of ternary quantisation cannot be answered here — the same limitation as §26.
+- **12.1% of rows were dropped as invalid states**, by a pre-declared token-prefix rule with no manual selection, but this still means the measurable sample at full stops is not exhaustive.
+- **The anchor is 9 generations per model.** It calibrates magnitude (floor ≈ 0.006, real end ≈ 0.6), not the tail of the distribution.
+
+## 28. Closing the four questions: what PPL measures, whether 24B is overconfident, where EOS comes from, and how close repetition is to the teacher (v5.0, final)
+
+### 28.1 Why one more section
+
+§23–§27 settled *what the numbers are*. Four more basic questions never got a written answer: what PPL is actually saying, whether 24B is overconfident, where mid-sentence EOS comes from, and how deeply repetition descends from the teacher. None of them requires a new experiment — only interpretation of data already on the table — so they are closed here in one place.
+
+The material is of two kinds: numbers already recorded in §23–§27, and one direct measurement not previously disclosed (the confidence probe in §28.3, data in `data/probes/sharp.jsonl`). Apart from that probe, nothing new was measured; every claim below is marked as observation or as interpretation.
+
+### 28.2 What PPL is: a concentration metric
+
+Greedy generation (temp 0) over the same role-play text, recording top-1 probability and top-10 entropy at every token — six generations and 372–445 tokens per checkpoint:
+
+| Model | PPL@512 | top-1 mean | top-1 median | entropy (top-10) | share of top-1 > 0.9 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| c3 (56L) | 11.08 | 0.676 | 0.716 | 0.839 | 34.9% |
+| 24B v1 (56L) | 11.21 | 0.672 | 0.683 | 0.857 | 32.6% |
+| 27B teacher (64L) | 12.15 | 0.630 | 0.600 | 0.964 | 24.5% |
+
+The three rank identically: **lower PPL means a model that commits harder**. c3 has the lowest PPL and the highest confidence, yet its HellaSwag is about 2 pp below v1's — the ordering does not track capability, it tracks confidence exactly.
+
+The arithmetic closes. The PPL gap between v1 and the teacher is ln(11.2064 / 12.1476) = **0.081 nats/token**; on the same text, the gap in negative log-likelihood of each model's own top-1 choice is ln(0.672) − ln(0.630) = **0.065 nats/token**. The two are nearly equal. Almost all of 24B's 7.8% PPL advantage is accounted for by "it puts more mass on whatever it picks first", not by "it picks better".
+
+Two methodological facts belong with this:
+
+- **The metric was selected on.** The first round, c1–c6, was built PPL-first. When fourteen candidates are ranked by one metric, the winner's margin on that metric is optimistically biased by construction. c3 is the cleanest counterexample: best metric, worse model.
+- **It does not reference the teacher.** PPL asks how well you score the corpus, not whether you walk the same path. v1's KLD is 0.2545 with 78.53% top-1 agreement — one greedy token in five differs. "Lower PPL than the teacher" and "no longer the same distribution" are therefore both true, because they answer different questions.
+
+Both also share a root with §27's floor. In wikitext the next token is almost never EOS, so any mass parked on EOS is pure loss. The teacher leaves 0.095 at mid-reply full stops, 24B only 0.052; that difference is itself part of the PPL gap. **PPL and the EOS floor are the same money counted in two directions.** To be precise, though, this money cannot explain all 0.081 nats (full stops are roughly 1 token in 18, so 0.047 nats × 1/18 ≈ 0.003); the rest comes from a broad concentration across the vocabulary.
+
+**Conclusion: on these checkpoints PPL measures how hard a model commits, not how often it is right.** Its job is to reject what is clearly broken (the 52-layer tier, the 22B tier), not to rank inside an equivalence class.
+
+### 28.3 Overconfidence: true at the lexical layer, inverted at the stop layer
+
+The table above is already the direct answer. On the same context, v1 puts 67.2% on its own first choice and the teacher 63.0%; v1 is above 0.9 at 32.6% of positions against 24.5%, a factor of 1.33. MMLU is 67.80 against 78.00. **Higher confidence with lower accuracy is the definition of overconfidence**; no inference is needed for this part.
+
+Treating it as a global property, however, points the wrong way. §27 reads the opposite:
+
+- at real turn ends, v1 0.774 and the teacher 0.770 — **no measurable difference**;
+- at false ends (a full stop mid-reply), v1 0.052 and the teacher 0.095 — **v1 is lower**.
+
+A globally sharper softmax would raise EOS along with everything else. It falls. The mechanism is therefore **mass reallocation**: deletion moves probability away from "maybe this is the end" and onto "which token comes next". Top-1 gains ~4 pp, the false-end EOS loses ~4 pp — comparable magnitude, opposite direction.
+
+That single mechanism explains three observations at once: why PPL falls (the corpus's next token is a content word, so mass parked on EOS is wasted), why false ends become rarer, and why top-1 agreement is only 78.53% (once the mass moves, a different word gets picked).
+
+**The accurate statement is: 24B is overconfident about word choice and more conservative than its teacher about whether to stop.** The two directions do not conflict; they are two faces of one transfer.
+
+The gap must be stated: **ECE was not measured.** Calibration curves are the defining quantity for "overconfident"; what this section provides is an indirect confidence–accuracy pairing, not a calibration curve.
+
+### 28.4 Where EOS comes from: a competing hypothesis that is always present
+
+§27's four position classes organise into three layers.
+
+**Layer one, template structure.** At real ends all five checkpoints sit at 0.77–0.84, essentially unchanged from 54 to 64 layers. "This is where the turn ends" has a strong cue supplied by the data format itself, and depth does not touch it.
+
+**Layer two, semantic judgement.** At false ends the EOS rises monotonically with depth: 54L 0.030 → 56L 0.037–0.052 → 64L 0.095. What the extra layers buy is the ability to re-evaluate, at every beat, whether this looks like an ending — and that ability charges a fee per evaluation: 3–10% residual each time. Deletion does not break the path to an end; it removes the re-evaluation.
+
+**Layer three, why 24B still breaks mid-word 9.9% of the time.** Because the discrimination margin is only 14.9, nowhere near a switch. When the content hypothesis is itself weak — half a subordinate clause, an uncertain next word — a 1–10% standing floor on EOS is enough to win. The 9.9% is not "the model wants to stop"; it is "the model has no better word, so the ending hypothesis wins".
+
+EOS therefore is not a grammatical rule but a **semantic judgement** learned from an extremely strong regularity — every assistant turn in the training data ends with EOS: "this utterance is finished". Beat boundaries naturally feel finished. It was never a switch; it is a competing hypothesis present at every token, and its price is 1–10% of the mass at every full stop.
+
+22B corroborates the frame: it is worst on both EOS (24.5%) and repetition (18.4%). Past the budget boundary the two fail together, which means they share an upstream cause — a state that can no longer separate "ending" from "continuing". Between 56 and 64 layers the two decouple (the teacher has the highest floor and the fewest loops), so they are separable symptoms.
+
+### 28.5 Repetition and the teacher: the shape is inherited, the rate belongs to the budget
+
+Normalised per turn, the picture is clear:
+
+| | Loop turns | Sessions | Rate per turn | Mean length of a loop |
+| :--- | ---: | ---: | ---: | ---: |
+| 24B v1 (56L) | 7 | 4 / 20 | **3.3%** | 322 chars |
+| 27B teacher (64L) | 11 | 4 / 17 | **6.1%** | 349 chars |
+| 22B (52L) | 39 | 11 / 20 | **18.4%** | 272 chars |
+
+The teacher is 1.8× the 24B, the 22B is 5.6×. The teacher supplies a floor and a template, not the cause:
+
+- **It supplies the material.** Loops open with negated single-clause lines such as `Ren didn't answer.`, and 24B and the teacher trip at roughly the same place, turns 5–6. That part is inherited — two models falling into the same hole at the same point means the shape of the hole comes from the teacher.
+- **It does not set the rate.** 3.3% → 6.1% is a mild rise; the real jump is at 52 layers (18.4%, over five times), the same cliff as MMLU falling from 67.80 to 56.80. That is a budget curve, not a layer-selection problem.
+- **Nor is it caused by refusal tendency.** The abliteration run is the strongest counter-evidence: same 14 seeds, 144 turns, v1 loops 0, abliterated loops 13, concentrated on five seeds where v1 never looped, with EOS 9.0% against 9.7% — no difference. Removing refusal did not reduce looping; it brought it earlier and wider.
+
+**The one blank in this account: there is no probability-level measurement.** §27 achieved "same position, read the true distribution" for EOS; the repetition side has turn counts, shape observations and a counterfactual. What is missing is precisely that — the probability of repeating the previous 4-gram at a given position, v1 against the teacher. With it, "the teacher supplies the floor" would move from observation to measurement. This round does not add it.
+
+### 28.6 What this section changes
+
+1. The PPL story moves from a list of four counterexamples to a mechanism: concentration + selection bias + a shared root with the EOS floor.
+2. "Overconfident" becomes a directional statement and is no longer used as a global property; its missing ECE is stated with it.
+3. "Deletion cut an EOS pathway" is retired in favour of the three-layer structure (structural cue / semantic judgement / floor competition).
+4. Repetition is fixed as "shape from the teacher, rate from the budget", with its missing probability-level evidence flagged.
+
+Nothing else changes: every published number, the MMLU and HellaSwag deltas, the RP judge scores, the eight-layer hard boundary, and the release framing (three builds, chosen by style, not by capability).
+
+### 28.7 Limitations
+
+- **The cross-metric bridge is a magnitude comparison, not the same tokens.** PPL is computed on wikitext, confidence measured on role-play text; 0.081 versus 0.065 supports "same root" as an explanation, not as an identity.
+- **The confidence probe is six generations at a single temperature (greedy)**, and the checkpoints diverge into different text after the first few tokens, so it is a distributional comparison rather than a paired one.
+- **No ECE**, so "overconfident" holds only in the sense of "more confident and less accurate".
+- **No probability-level measurement of repetition** (see the end of §28.5).
+- **One weight format only** (ternary), inheriting the limitation of §26 and §27: it cannot separate "caused by ternary quantisation" from "the base model was already like this".
