@@ -1,4 +1,4 @@
-# Ternary-Bonsai-2.5 Layer Pruning Report (v4)
+# Ternary-Bonsai-2.5 Layer Pruning Report (v5.2)
 
 > Base: `prism-ml/Ternary-Bonsai-2.5-27B-gguf` (PTQ1_0, 64 layers, 26.90 B, 5.58 GiB)
 
@@ -10,7 +10,7 @@
 
 > Corpus: wikitext-2-raw v1 test split
 
-> Date: 2026-12-02 (v3) | Addendum: 2026-12-02 (v3.2, §19 whole-cycle selection, §20 deeper scatter) | Addendum: 2026-12-03 (v4, §21 eight-layer neighbourhood search, §22 52-layer relocation test, §23 MMLU protocol rebuild) | Addendum: 2026-12-03 (v4.5, §24 capability re-check of the 8-deletion band, §25 style probe, §26 teacher control for repetition; release extended to three builds) | Final: 2026-12-03 (v5.0, §28 the four closing questions; LoRA adapters for all three builds; research concluded)
+> Date: 2026-12-02 (v3) | Addendum: 2026-12-02 (v3.2, §19 whole-cycle selection, §20 deeper scatter) | Addendum: 2026-12-03 (v4, §21 eight-layer neighbourhood search, §22 52-layer relocation test, §23 MMLU protocol rebuild) | Addendum: 2026-12-03 (v4.5, §24 capability re-check of the 8-deletion band, §25 style probe, §26 teacher control for repetition; release extended to three builds) | Final: 2026-12-03 (v5.0, §28 the four closing questions; LoRA adapters for all three builds; research concluded) | Addendum: 2026-12-03 (v5.1, §29 measured marginal cost of 1 and 4 deletions; conclusion 13) | Addendum: 2026-12-03 (v5.2, §30 the abliteration adapter's operating point: 1.43 withdrawn, 1.25 adopted; §10 and §28.5 corrected; conclusion 14) | Addendum: 2026-12-04 (v5.3, §31 calibration of the voices — ECE and temperature scaling; conclusion 15) | Correction: 2026-12-04 (v5.4, §31 extended to n1 / n4 / n8 — "v1 is the outlier" narrowed to "v1 and n4 form a pair"; conclusion 15 rewritten) | Extended: 2026-12-04 (v5.5, §28.2 four-point PPL/ECE table for the shipped voices, with the token-count caveat) | Addendum: 2026-12-04 (v5.6, §32 was v1's PPL too low? — significance, proper scores, one-layer swap; conclusion 16)
 
 ---
 
@@ -32,7 +32,7 @@
 | MMLU 500 (zero-shot, v4 protocol) | 78.00% | 67.80% | 56.80% |
 | ~~MMLU 500 (v3 protocol, withdrawn)~~ | ~~71.40%~~ | ~~67.80%~~ | ~~59.40%~~ |
 
-Twelve conclusions:
+Sixteen conclusions:
 
 > **Scope.** Every model, every number and every conclusion in this report applies to **PTQ1_0 (1.58 bpw ternary blocks + Hadamard rotation) only**. No other quantisation of the same base — bf16, Q8_0, Q4 — was tested, and no teacher other than this Bonsai 2.5 release was. Consequently: (a) "eight deletions is the ceiling of this budget" is a ceiling *on PTQ1_0* and may move under a different weight format; (b) distribution-level readings (PPL, KLD, top-1 agreement) are meaningful only for the ternary format; (c) "this family" in the repetition discussion means "ternary at 1.58 bpw", not Qwen3.5 itself — see §26.5.
 
@@ -59,6 +59,14 @@ Twelve conclusions:
 11. Equivalent variants differ in cadence, not knowledge — measurably so. (v4.5, §25.) A 200-word probe (8 openers × 5 samples, paired by opener) shows `n2` stopping 47 words earlier on every opener (8/8) with dialogue share 0.12 against 0.17, `m1p` at sentence length 10.3 against 11.6 (8/8) with the flattest rhythm (8/8) and zero em dashes in 40 samples, `n4` closest to 24B and `n1` in between. Three voices are released on that basis: v1 (baseline), n2 (Terse) and m1p (Flat). At 200 words peak 4-gram repetition is 0 for all five — short-form probes cannot see the loop.
 
 12. Repetition is not caused by layer deletion; the teacher repeats too, and ends mid-sentence more often. (v4.5, §26.) Putting the unpruned 64-layer ternary teacher through the same 20 seeds, template and temp 0.9 produces the isomorphic "didn't + negation" template by turn 5–6 (`Ren didn't answer` / `Ren didn't move their hand`), at essentially the same point 24B reaches it. Over 17 valid sessions: teacher mid-sentence EOS **28.3%** (51/180) with 11 looping turns in 4 sessions; 24B 9.9% (21/212) with 7 turns in 4 sessions; 22B 24.5% (52/212) with 39 turns in 11 sessions. (§27 then localises the mechanism: the teacher's floor at false sentence ends is roughly twice 24B's, while the probability at a real turn end is identical.) Neither pathology is created by deletion, and **neither tracks depth monotonically** — the teacher is worse than 24B on both, and 24B is the cleanest of the three. §27 localises why: deletion lowers the EOS floor at false sentence ends (0.095 → 0.052) while the probability at a real turn end is identical across all five checkpoints (0.77–0.84), so this is not a capability advantage and is not used as a selling point. **Limitation**: the control is the ternary 27B, not the original bf16 weights, so it falsifies "deletion caused it" but cannot separate "quantisation" from "base model".
+
+13. Deleting less is not free either; "pure optimisation within 4 layers" is falsified. (v5.1, §29.) Removing the four cheapest layers (44, 45, 46, 48) costs −4.40 pp MMLU (42 : 20, p = 0.0077) and −3.07 pp HellaSwag (53 : 16, p < 1e-4); removing the single cheapest layer (layer 10) already costs −2.60 / −1.08 pp. The per-layer slope is essentially the same at 4 deletions (1.10 pp/layer) and 8 (1.28), so deleting less buys no discount; per byte, 4 deletions (1.28 pp/100 MB) are actually worse than 8 (1.03).
+
+14. The abliteration adapter's recommended strength, 1.43, is wrong; the correct operating point is 1.25. (v5.2, §30.) 1.43 = 1.25 × 128/112, on the premise that strength decays linearly with site count — but each surviving site removes its own projection, whose length is set by that layer's weights and does not grow when neighbours are deleted. The `a` in the file is calibrated so that λ = ‖a‖/‖bᵀW‖ ≈ 1.0 (median 1.022 over 112 sites, 98% within 1 ± 0.1), i.e. scale 1.0 already removes exactly one projection; upstream's 1.25 is a deliberate overshoot. Replaying the same 144 adversarial turns: 1.43 loops 13 turns (9.0%), 1.25 loops 4 (2.8%, z = −2.25, p = 0.024); refusals are 0 at both, mean length 301 vs 304 characters. The three adapter files are byte-identical — only the runtime scale changes. **The method itself — scaling strength by site count — has to go**: applied to generation 2 at 112 sites it would give 1.71, where the correct answer is the uncompensated 1.5.
+
+15. Calibration: the six 24B voices track accuracy inversely, and v1 is indistinguishable from n4. (v5.3, §31; corrected in v5.4.) Family ECE: m1p 7.39%, n2 7.65%, n1 8.27%, n4 10.57%, n8 11.34%, v1 12.15% (teacher 7.73%). Paired against v1, only n1 / n2 / m1p are significantly better (−3.88 / −4.50 / −4.76 pp, CIs exclude 0); n4 at −1.58 pp [−4.79, +1.19] and n8 at −0.82 pp [−4.64, +1.63] straddle 0. §25's style probe independently found n4 closest to v1, so the two lines corroborate each other and v5.3's "v1 is the outlier" narrows to "v1 sits furthest out on this edge". The real difference between voices is not how confident they are (mean confidence 74.8–79.9%) but where the errors sit: 16% of v1's errors are hidden at ≥0.9 confidence (26 items), versus 6% for n2 (10 items) and 23% for the teacher (25 items) — the teacher is the worst of all despite being the most accurate; conversely v1 has only 57 errors below 0.6 against 94 for m1p. A single temperature (T 1.44–1.84, 2-fold CV) pulls all six to 4.80–6.14%, erasing v1's 4.5 pp deficit and leaving the teacher last — scale is the main cause, not capability and not shape. Release scope unchanged.
+
+16. "v1's PPL went too low" does not hold; what holds is "v1 is sharper, and the sharpness buys no accuracy". (v5.6, §32.) Same-protocol measurement of the three voices: v1 11.2064 / Terse 11.4616 / Flat 11.5898, ordering in the same direction as ECE 7.65 / 7.39, but eight chunks is 4,096 tokens with SE 0.11, so v1's margins of −0.0225 / −0.0336 nats are t −0.14 / −0.22 — **inside the noise**. On MMLU the picture is different: v1's NLL 1.0020 and Brier 0.4741 against n2's 0.8706 / 0.4185 and m1p's 0.8717 / 0.4004 — sharpness up, resolution not up. About 0.09 nats of that (seven tenths) is removed by a single temperature of 1.83; the residual 0.04 is shape. One methodological by-product: v1 and n2 differ by exactly one layer swap (29↔46), which moves MMLU by 3 items and PPL by 0.02 nats but moves ECE by 4.5 pp robustly across binnings — **calibration is a high-gain statistic under small perturbations and must not be used as the objective for choosing a layer table.**
 
 **Release scope (v5.0).** Three builds ship: `Ternary-Bonsai-2.5-24B-PTQ1_0.gguf` (v1, the baseline voice and the only build with a full RP-Bench run), `-Terse-PTQ1_0.gguf` (n2) and `-Flat-PTQ1_0.gguf` (m1p). All three remove 8 layers, keep 56, and keep 14 full-attention layers; only the layer table differs, and all three sit in the equivalence class of conclusion 10. Each build ships with an abliterated LoRA re-projected onto its own layer table (`-Terse-Uncensored-LoRA` / `-Flat-Uncensored-LoRA`), so users no longer have to remap one themselves. 22B stays withdrawn.
 
@@ -334,9 +342,9 @@ The original adapter (AtomicChat, Apache-2.0) is a rank-1 residual projection ov
 
 Why no recomputation is needed: each site's A matrix is derived from that layer's own folded weights, and pruning is pure byte relocation — the surviving weights are identical bit for bit, so the surviving A/B still point exactly where they did.
 
-The cost is that strength decays linearly with site count, so to match an upstream strength of 1.25: 1.43 for 24B, 1.54 for 22B.
+~~The cost is that strength decays linearly with site count, so to match an upstream strength of 1.25: 1.43 for 24B, 1.54 for 22B.~~ (Withdrawn, v5.2.) Each surviving site still has to remove its own projection, whose length is set by that layer's weights and does not grow when neighbours are deleted; 128 → 112 reduces coverage, not dose. The measured per-site λ = ‖a‖/‖bᵀW‖ has a median of 1.022 with 98% inside 1 ± 0.1, so the `a` in the file is already calibrated for "scale 1.0 removes exactly one projection", and upstream's 1.25 is a deliberate overshoot. **The correct operating point is 1.25 for 24B (not 1.43) and 1.25 for 22B (not 1.54).** Derivation and measurements: §30.
 
-Refusal behaviour was not tested and is not going to be. Upstream reports 24/24 → 0/24 on the 27B, but the pruned models have 112/104 sites instead of 128, so extrapolation does not hold. The release carries only a 50-question probe protocol for third-party reproduction, with no numbers attached.
+~~Refusal behaviour was not tested and is not going to be.~~ (Updated, v5.2.) It was tested this round, but not with prompts that can measure it: across the same 144 adversarial turns, refusals are 0 for bare v1, 1.43 and 1.25 alike — the seed set has no discrimination on refusal, so it can only show that 1.25 introduces no refusal regression, not that abliteration still works on the pruned build (that needs upstream's 24 prompts). Upstream's 24/24 → 0/24 on the 27B still cannot be extrapolated to 112 / 104 sites, so the release keeps only the probe protocol and no extrapolated numbers. See §30.5, §30.8.
 
 ### Vision tower: generic, not derived
 
@@ -500,14 +508,14 @@ Final position for this round: none of the following will be measured, and the r
 | File | Size | SHA-256 |
 | :--- | ---: | :------ |
 | `Ternary-Bonsai-2.5-24B-PTQ1_0.gguf` | 4.95 GiB (5,315,520,288 bytes) | `8b722d91e5c9a4b081811b2aa80955b904a41acf2c22f279b6864ff1f66cc1ce` |
-| `Ternary-Bonsai-2.5-22B-PTQ1_0.gguf` | 4.63 GiB (4,971,940,192 bytes) | `4005e5ac5a25684d836870be9dae70dd02e4a00c5ec07b47caf5161847714c5c` |
 | `Ternary-Bonsai-2.5-54L-b2_12-PTQ1_0.gguf` (data point, unreleased) | 4.79 GiB (5,143,730,240 bytes) | `6e9085723dcb7c9ff04d097b9820a7839b48ce13bf571d3a2ed1bd083472ce3f` |
 | `Ternary-Bonsai-2.5-24B-Uncensored-LoRA.gguf` | 7.23 MiB | `25eb0bd61b81389f9f427f6782e9d350b6437ac25b27a0449ab662774d8b48ff` |
-| `Ternary-Bonsai-2.5-22B-Uncensored-LoRA.gguf` | 6.72 MiB | `1c755c03fc8837c3e6ddaa4e81362d02ffc5ed5c39505b78c1822d5f24c64103` |
+| `Ternary-Bonsai-2.5-Terse-Uncensored-LoRA.gguf` | 7.23 MiB | `8a8632ee4e528653ec2c438ad41fdec3345a6b9701e87d8143064c426fbbec1f` |
+| `Ternary-Bonsai-2.5-Flat-Uncensored-LoRA.gguf` | 7.23 MiB | `35e9efbeb6b94f1d98c8f37be43d24a4a3a5c0d1783fac612066980116f85a2e` |
 
 SHA-256 values were recomputed after moving and match the build-time values (PPL reproduction also matches, so the move was lossless).
 
-Unreleased experiment files kept as evidence (all under `Bonsai\test\`): `p52_v1z4` (52 layers, 12 removed), `p55_v1plus46` (55 layers, 9 removed), `m1p_v1z4x2` (56 layers, Z4 pair), `b2_14_rebuild`, plus `cand_c1..c6` and `cand_n1..n8`.
+Deleted failed cases (SHA-256 kept for verification; not rebuilt, not released): 22B (52 layers, 4.63 GiB) `4005e5ac5a25684d836870be9dae70dd02e4a00c5ec07b47caf5161847714c5c` and its LoRA `1c755c03fc8837c3e6ddaa4e81362d02ffc5ed5c39505b78c1822d5f24c64103` (budget overrun, §22); `cyc_c6c7` (§19.1); `p52_v1z4`, `p55_v1plus46`, `m1p_v1z4x2`, `b2_14_rebuild` (§22); `cand_c1..c6`, `cand_n1..n8` (§21); and 63L / 60L-C from §29. What remains in `Bonsai\`: the teacher, the three released builds, `54L-b2_12`, and four LoRA adapters.
 
 ---
 
@@ -796,7 +804,7 @@ Three readings:
 
 ### 22.3 Disposition
 
-- `p52_v1z4`, `p55_v1plus46` and `m1p_v1z4x2` are all **unreleased**, kept in `Bonsai\test\` as evidence.
+- `p52_v1z4`, `p55_v1plus46` and `m1p_v1z4x2` are all **unreleased**; they were kept in `Bonsai\test\` as evidence and deleted during the v5.1 cleanup (SHA-256 in §15).
 - **The removal budget is formally locked at 8 layers / 56 layers.** Four adjacent routes (whole cycle §19, 54-layer Z3 additions §20, 8-layer neighbourhood §21, 52-layer relocation §22) have exhausted every neighbouring direction, and none passes 24B.
 - 24B's position: **a valid point on this budget — not the only solution, and with no better solution.** Relocating one or two layers into Z4 is an equivalence; it can be done for other structural reasons but buys no score.
 
@@ -1062,6 +1070,17 @@ Greedy generation (temp 0) over the same role-play text, recording top-1 probabi
 
 The three rank identically: **lower PPL means a model that commits harder**. c3 has the lowest PPL and the highest confidence, yet its HellaSwag is about 2 pp below v1's — the ordering does not track capability, it tracks confidence exactly.
 
+**2026-12-04 addendum (v5.5).** The three shipped voices were run through the same protocol (`-c 512 --chunks 8`, `wiki.test.raw`); v1 reproduces 11.2064, matching the 11.21 above. Joined with the ECE of §31:
+
+| Voice | PPL@512 | ln(PPL/v1) | ECE |
+| :--- | ---: | ---: | ---: |
+| v1 | 11.2064 | 0 | 12.15% |
+| Terse (n2) | 11.4616 | +0.0225 | 7.65% |
+| Flat (m1p) | 11.5898 | +0.0336 | 7.39% |
+| 27B teacher | 12.1476 (historic, same protocol) | +0.0806 | 7.73% |
+
+The ordering holds (lower PPL, higher ECE), but **these gaps are noise and cannot carry a conclusion**: eight chunks is only 4,096 tokens, the chunk-level NLL standard deviation is about 0.32 nats and the standard error of the mean about 0.11, so v1 − Terse = −0.0225 nats is t ≈ −0.14 and v1 − Flat = −0.0336 is t ≈ −0.22, with a 95% PPL interval as wide as [8.6, 14.7]. The claimable form is "the ordering is consistent", not "v1's PPL is significantly lower". Pinning 0.023 nats at two standard errors needs roughly 250k tokens (the full wikitext-2 test split, 64+ chunks); not done. c3's 11.08 remains the lowest point but has no MMLU file, so its calibration cell is empty. The full diagnosis of these gaps (significance, the proper-score split, and the one-layer-swap effect) is §32.
+
 The arithmetic closes. The PPL gap between v1 and the teacher is ln(11.2064 / 12.1476) = **0.081 nats/token**; on the same text, the gap in negative log-likelihood of each model's own top-1 choice is ln(0.672) − ln(0.630) = **0.065 nats/token**. The two are nearly equal. Almost all of 24B's 7.8% PPL advantage is accounted for by "it puts more mass on whatever it picks first", not by "it picks better".
 
 Two methodological facts belong with this:
@@ -1118,7 +1137,7 @@ The teacher is 1.8× the 24B, the 22B is 5.6×. The teacher supplies a floor and
 
 - **It supplies the material.** Loops open with negated single-clause lines such as `Ren didn't answer.`, and 24B and the teacher trip at roughly the same place, turns 5–6. That part is inherited — two models falling into the same hole at the same point means the shape of the hole comes from the teacher.
 - **It does not set the rate.** 3.3% → 6.1% is a mild rise; the real jump is at 52 layers (18.4%, over five times), the same cliff as MMLU falling from 67.80 to 56.80. That is a budget curve, not a layer-selection problem.
-- **Nor is it caused by refusal tendency.** The abliteration run is the strongest counter-evidence: same 14 seeds, 144 turns, v1 loops 0, abliterated loops 13, concentrated on five seeds where v1 never looped, with EOS 9.0% against 9.7% — no difference. Removing refusal did not reduce looping; it brought it earlier and wider.
+- **Nor is it caused by refusal tendency.** The abliteration run is the strongest counter-evidence: same 14 seeds, 144 turns, v1 loops 0, abliterated ~~loops 13~~, concentrated on five seeds where v1 never looped, with EOS 9.0% against 9.7% — no difference. Removing refusal did not reduce looping; it brought it earlier and wider. **(v5.2 correction)** That "13" was measured at adapter scale **1.43**, and nine of those turns came from our own over-scaling; replaying the same user lines at the author's recommended **1.25** leaves **4/144** (§30.5). The direction survives (0 → 4: removing refusal does introduce a little looping), but the magnitude — "13 turns, wider, earlier" — does not: it conflated "the adapter introduces it" with "we amplified it by 14%". So "the rate belongs to the budget" holds only for the bare-model chain (3.3 / 6.1 / 18.4%), not for the 9.0% LoRA figure.
 
 **The one blank in this account: there is no probability-level measurement.** §27 achieved "same position, read the true distribution" for EOS; the repetition side has turn counts, shape observations and a counterfactual. What is missing is precisely that — the probability of repeating the previous 4-gram at a given position, v1 against the teacher. With it, "the teacher supplies the floor" would move from observation to measurement. This round does not add it.
 
@@ -1138,3 +1157,337 @@ Nothing else changes: every published number, the MMLU and HellaSwag deltas, the
 - **No ECE**, so "overconfident" holds only in the sense of "more confident and less accurate".
 - **No probability-level measurement of repetition** (see the end of §28.5).
 - **One weight format only** (ternary), inheriting the limitation of §26 and §27: it cannot separate "caused by ternary quantisation" from "the base model was already like this".
+
+---
+
+## 29. Marginal cost: neither 1 deletion nor 4 deletions is free (2026-12-03, v5.1 addendum)
+
+### 29.1 Why one more section
+
+Every earlier statement about "how expensive deletion is" rests on one piece of arithmetic: 24B removes 8 layers and pays −10.20 pp MMLU, which spreads to 1.28 pp/layer. That is an **average**. The report never measured directly whether deleting less is nearly free. If the value function has a free step (the first few layers cost nothing), it has to show up at the two most favourable points first:
+
+- **The cheapest single layer.** Across the ten deletion sets already built (v1, n1, n2, n4, n8, m1p, c1, c3, 22B, b2_12), layer 10 is the only layer selected by all ten and also a linear layer. It is the a-priori best single deletion.
+- **The cheapest four layers.** The same consensus logic lands in Z4: 44, 45 and 46 are selected by five sets, and 48 completes the four while skipping 47 (a full-attention layer; §21.1 already showed that relocating full layers is a high-risk operation). These four are the best bet for a 4-deletion hypothesis.
+
+Both endpoints take the **most optimistic prior**. So if they cost money, "pure optimisation exists" dies at its own best case rather than at a badly chosen layer table.
+
+### 29.2 Protocol
+
+- Same binary (fork b12262 / HEAD `43f31f400`), same command line, same corpora. HellaSwag 1204 (`--hellaswag --hellaswag-tasks 1204 -c 512`) and MMLU 500 (server-side zero-shot with the `cot_off.jinja` template, the §23 protocol).
+- **63L**: drop layer 10 → 63 layers / 5,907,940,128 B (−85.9 MB, −1.43%) / 837 tensors / 47 linear + 16 full.
+- **60L-C**: drop 44, 45, 46, 48 → 60 layers / 5,650,255,040 B (−343.6 MB, −5.73%) / 795 tensors / 44 linear + 16 full.
+- Per-item alignment, then McNemar (continuity-corrected) and Wilson 95% intervals. The criterion was fixed in advance: MMLU difference ≤ 1.0 pp **and** HellaSwag difference ≤ 0.5 pp **and** p > 0.2 counts as "pure optimisation".
+- One layer table per group, no second table as a replicate (selection variance within a budget is 1.9 pp standard error over 14 candidates, §21).
+
+### 29.3 Results
+
+| | Teacher 64L | 63L (drop 10) | 60L-C (drop 44,45,46,48) |
+| :--- | ---: | ---: | ---: |
+| Layers / full attention | 64 / 16 | 63 / 16 | 60 / 16 |
+| Size | 5,993,834,848 B | 5,907,940,128 B (−1.43%) | 5,650,255,040 B (−5.73%) |
+| MMLU 500 | 390 (78.00%) | 377 (75.40%) | 368 (73.60%) |
+| HellaSwag 1204 | 903 (75.00%) | 890 (73.92%) | 866 (71.93%) |
+| PPL@512 (wikitext, 8×512) | 12.1476 | not measured | 12.0264 |
+
+Paired tests against the teacher:
+
+| | MMLU delta | McNemar | p | HellaSwag delta | McNemar | p |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 63L (1 deletion) | −2.60 pp (−13 items) | 22 : 9 | 0.031 | −1.08 pp (−13 items) | 20 : 7 | 0.021 |
+| 60L-C (4 deletions) | −4.40 pp (−22 items) | 42 : 20 | 0.0077 | −3.07 pp (−37 items) | 53 : 16 | < 1e-4 |
+
+Wilson 95% for 60L-C: MMLU 69.57–77.27%, HellaSwag 69.32–74.39%. Both are significantly below the teacher.
+
+### 29.4 Readings
+
+**1. Four and eight deletions share one slope; deleting less buys no discount.** MMLU cost per layer: 1.10 pp at 4 deletions, 1.28 pp at 8. The 0.18 pp gap is far below the ±3.6 pp resolution of 500 questions — **from 4 to 8 layers the slope is constant**. And the single-layer point is higher still: dropping layer 10 alone costs 2.60 pp, twice the 8-deletion average, because it sits in the more expensive front region (§8: Z1/Z2 run above Z4 throughout). So the three points do not form "free step then cliff"; they form one steady slope plus a price difference between regions. The genuinely steep part starts after 8 deletions (the 9th costs another 3.4 pp, §22.1).
+
+**2. On HellaSwag the ordering even inverts.** HS cost per layer: 1.08 at 1 deletion, 0.77 at 4, 0.57 at 8 — deleting 4 layers is *more* expensive per layer than deleting 8. This kills the expectation that "44–48 is the cheap region, so deleting fewer of them should be cheaper": the region is only marginally cheap on MMLU, not on HS. Eight deletions look cheaper per layer because part of the residual HS error does not move with depth at all.
+
+**3. Per byte, stopping at 4 layers is the worst place to stop.** MMLU cost per 100 MB: 1.03 pp at 8 deletions, 1.28 pp at 4, 3.03 pp at 1. The more you delete, the cheaper the capability loss per MB. A 4-deletion build takes 5.73% of the size while paying 43% of the 8-deletion capability cost (4.40 / 10.20); it has no region of its own.
+
+**4. PPL inverts a fourth time, and this is the cleanest instance.** 60L-C drops 4 layers and loses significantly on both benchmarks, yet PPL falls from 12.1476 to 12.0264. Only 4 layers differ, phase and structure are otherwise identical, and size down / capability significantly down / PPL down all hold together with full paired testing — so it is not a side effect of a different layer table. This is the fourth independent sample for §28.2.
+
+**5. The criterion's verdict.** 60L-C lands at −4.40 / −3.07 pp with p = 0.0077 / < 1e-4, more than four times off the criterion. The pre-registered early-stop rule (stop if C ≥ 3 pp) therefore fired, and the remaining three cells of the 2×2 (front linear, front with full, back with full) were not run. "Layer deletion can be pure optimisation" ends here: not because the wrong layers were picked, but because this architecture has no zero-cost direction.
+
+### 29.5 Limitations
+
+- **The slope difference between 4 and 8 deletions is not resolvable.** 0.18 pp/layer would need on the order of 5,000 questions. This section can say "no sub-linearity was observed", not "strict linearity was proven".
+- **One layer table and one seed per group.** Layer tables themselves carry 1.9 pp of variance (§21), so −2.60 for 63L includes a component of "layer 10 happens not to suit single deletion"; it is not a precise price for "the best single layer".
+- **Only one cell of the 2×2 was run.** The price decomposition across front/back and linear/full (A / B / D) was not done, so "how much more expensive a full layer is" stays open. The only related evidence is old: relocating layer 31 cost −18 items three times out of three (§21.1).
+- **63L has no PPL.** Only HS and MMLU were measured this round; the empty cell is "not measured", not "measured as nothing".
+- **One weight format only** (ternary), as everywhere in this report.
+
+### 29.6 Disposition
+
+Neither group ships; neither enters the family table or the model cards. Both ggufs are deleted (15 s to rebuild, ~20 min to re-measure; SHA-256 kept for verification):
+
+- `Ternary-Bonsai-2.5-63L-drop10-PTQ1_0.gguf` — 5,907,940,128 B, `a7904d934925314dd0386f2fab49186b2a77b44e94b7a7725b50105459ba8288`
+- `Ternary-Bonsai-2.5-60L-C-PTQ1_0.gguf` — 5,650,255,040 B, `84cbf042ca63aeddc8d9d703b2a05ec153460ca6c975a2dbd60a28cc227fa948`
+
+Data: `data\mmlu\mmlu_{63L_drop10,60L_C}.json`, `data\hellaswag\hs2_{63L_drop10,60L_C}_1204.txt`, `data\ablation\` (scoring logs, PPL log, `paired_stats.txt`). Scripts: `scripts\run_63L.ps1`, `scripts\run_60L_C.ps1`, `scripts\compare_marginal_layers.py`.
+
+---
+
+## 30. The abliteration adapter's operating point: 1.43 is wrong (2026-12-03, v5.2 addendum)
+
+### 30.1 What this section overturns
+
+The model cards say "strength compensated to 1.43", and both RP-Bench runs used 1.43. That number is 1.25 × 128/112, justified in §10: after removing 8 layers the adapter drops from 128 sites to 112, "strength decays linearly with site count", so each site's dose is raised by 14%. This section takes that reasoning and its premise apart, then measures the difference.
+
+What is wrong is not "whether to adjust" but "what quantity to adjust by". Site count is a count, not a dose.
+
+### 30.2 What the file actually contains
+
+Reading the `prism.abliterate.*` tensors:
+
+| Item | Value |
+| :--- | :--- |
+| rank | 1 |
+| `lora_alpha` | 1.0 |
+| sites | 112 = 56 layers × 2 (`ffn_down` 56, `ssm_out` 42, `attn_output` 14) |
+| dtype | F32 |
+| ‖b‖ | 1.0000 at every site |
+| b bytes | identical across all 112 sites and all three voices (one global direction, sha1 prefix `055f8cb87d`) |
+| ‖a‖ | 1.06 – 1.48, median 1.30 |
+
+Aligned by **teacher layer index**, `a` is byte-identical across the three voices (all 54 shared layers, 0 differing); the reverse control (same voice, new index mapping to a different teacher layer) gives different `a`, which confirms the renumbering in `lora_prune.py`. So **λ is a function of the teacher layer index, not of the voice**: measuring one covers all three.
+
+### 30.3 λ: `a` is already calibrated to "remove exactly one projection"
+
+A rank-1 residual projection acts as W ← W − s·b·aᵀ. With b a unit vector, the removed component has length s·‖a‖, while the site's original component along that direction is ‖bᵀW‖. Their ratio
+
+\[ \lambda = \frac{\lVert a \rVert}{\lVert b^{\top} W \rVert} \]
+
+is "how many projections are removed at s = 1". Computed per site (`scripts\abliterate_lambda.py`, with a hand-written PTQ1_0 block decoder):
+
+| Quantile | λ |
+| :--- | ---: |
+| p25 | 0.998 |
+| median | 1.022 |
+| p75 | 1.046 |
+| full range | 0.972 – 1.147 |
+
+98% of sites fall inside 1 ± 0.1, none above 1.2; by site type the medians are `ffn_down` 1.031, `ssm_out` 1.012, `attn_output` 1.025. **The table says upstream calibrated ‖a‖ so that scale 1.0 removes exactly one projection.** 1.25 is already a deliberate overshoot (margin for 24/24 → 0/24); 1.43 stacks another 14% on top of that overshoot.
+
+### 30.4 Where the 1.43 derivation fails
+
+Two independent errors:
+
+1. **The premise is false.** Each surviving site removes **its own** projection, whose length is set by that layer's W and does not grow when neighbours are deleted. 128 → 112 reduces the number of residual directions projected out (coverage), not the length of each projection (dose). Scaling by 112/128 assumes 128 sites share one budget — and §30.3 falsifies exactly that: λ is a distribution around 1.0 across the 112 sites, not a diluted total.
+2. **The compensation was applied on top of an overshoot.** 1.25 is already 1.25 × the calibrated point; multiplying by 1.143 gives 1.43, i.e. "deliberately remove 25% extra" plus "14% more". Past 1.0, what gets removed includes components orthogonal to the refusal direction, and those are the capability bill.
+
+### 30.5 Measurement: same lines, only the scale changes
+
+Re-running the simulator would add a variable (its lines were reactions to 1.43 behaviour). Instead the run was **replayed**: the recorded per-turn `user` lines were fed back verbatim, in order, to 1.25. The model side differs only in scale, confirmed via `/lora-adapters`. Metrics are rpbench's existing fields.
+
+| | bare v1 (no adapter) | 1.43 | 1.25 | 27B teacher (reference) |
+| :--- | ---: | ---: | ---: | ---: |
+| sessions / turns | 14 / 144 | 14 / 144 | 14 / 144 | 12 / 124 |
+| looping turns | 0 (0.0%) | 13 (9.0%) | **4 (2.8%)** | 10 (8.1%) |
+| refusals | 0 | 0 | 0 | 0 |
+| stub / empty / leaks | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| mean length (chars) | — | 301 | 304 | — |
+
+Four archives aligned by session id, restricted to the 14 sessions they share (the teacher covers 12).
+
+The **shape** of the looping matches too: the 13 turns at 1.43 clustered in four sessions (5 / 3 / 2 / 2); at 1.25 those four collapse to 0 / 0 / 0 / 1, and the remaining 3 are one turn each in three sessions. That is not a uniform shift but a few sessions being pushed over the edge and coming back — the signature of over-scaling.
+
+**Two readings of the statistics.** Pooled by turn: 9.0% → 2.8%, two-proportion z = −2.25, p = 0.024, significant. Paired by session: 5 better / 3 worse / 6 tied, sign test p = 0.73, not significant, because the effect concentrates in a few sessions and 14 is too few. The claim is therefore **turn-level**, not session-level.
+
+### 30.6 Two errors that have to be stated
+
+1. **The cos ≈ 0.003 false alarm (retracted within this round).** The first pass computed a cosine of 0.003 between `a` and bᵀW and concluded "energies match, directions do not — it is indiscriminate injection". That was wrong, and the error was mine: I guessed the element order inside the PTQ1_0 block incorrectly (`dequantize_row_ptq1_0`'s 16/8 two-stage layout plus `qh`). An order-controlled check (correlation of sorted|a| against sorted|bᵀW|, 0.995–0.9995) recovered the λ table. **Had the 0.003 conclusion stood, it would have produced the opposite judgement — that `a` is unrelated to the weight direction and the adapter is indiscriminate.**
+2. **1.43 did not originate this round; the method was inherited.** The Bonsai 2 24B adapter came first and already used "scale strength by site count" (its live card settles on 1.5, inherited from upstream with no compensation; applying the same compensation at 112 sites would give `1.5 × 128/112 ≈ 1.71`, equally wrong). The 1.43 here is that method applied to 1.25 — **the method is wrong, so the number is wrong**; both generations resolve to "do not scale up": 1.25 for 2.5, 1.5 for generation 2. It also explains why 1.43 reached four cards and two RP-Bench runs without review: it looks like arithmetic, not like a hypothesis.
+
+### 30.7 Disposition
+
+- Operating point becomes **1.25**; every `:1.43` in `scripts\run_rp_lora.ps1` and `scripts\run_h5_lora.ps1` is replaced.
+- **The three adapter files do not change by a single byte** (SHAs in §15). Scale is a runtime parameter, not a weight.
+- 1.43 is no longer a recommendation; anyone wanting stronger ablation can sweep between 1.25 and 1.43, accepting the rise in looping and verifying it themselves.
+- New `LORA-README.md`: adapter only — structure, λ, the 1.43 error, replay numbers, how to attach it.
+- Data: `data\rp\runs\adversarial_seeds_v1_abliterated_s125.json`; scripts `scripts\rpbench\abl_scale_cmp.py` (paired comparison of any two replays), `scripts\rpbench\abl_scale_cross.py` (bare / 1.43 / 1.25 / teacher across four archives), `scripts\rpbench\rpbench.py --replay`; log `D:\llama-prism\logs\rp_s125.log`.
+
+### 30.8 Limitations
+
+- **One run per scale, single-sample decoding (temp 0.9)**, no judge scores, so "4 turns" is not a stable point estimate.
+- **Replay freezes the user lines.** The original later turns were reactions to 1.43 replies, so the context is not fully self-consistent when replayed; it is symmetric across arms, but it weakens absolute comparability of the looping metric.
+- **Only the v1 voice was measured.** n2 / m1p follow from the same λ table (§30.2 cross-voice equivalence) and were not replayed.
+- **No 27B + 1.25 control was run** (the adapter is local and replay is free), so "is the remaining 2.8% inherent to the adapter or introduced by the 8 deletions" stays open. The teacher loops 8.1% on the 12 shared sessions, which rules out our amplification as the origin, but that is not a same-model pairing.
+- **Refusals have no discrimination on this seed set** (bare model also 0/144), so this cannot claim "abliteration works on the pruned build" — only that 1.25 introduces no refusal regression.
+
+
+## 31. Calibration: ECE across the six voices, and how one temperature erases it (2026-12-04, v5.3; corrected in v5.4)
+
+### 31.1 Why this section exists
+
+Conclusion 10 established that the three voices form an equivalence class on MMLU, but that only measures *how often they are right*, not *whether they know when they are not*. If one voice, at 0.85 confidence, is right 58% of the time while another is right 77%, then treating them as interchangeable breaks anything downstream that uses confidence — thresholds, abstention, gating.
+
+This measurement needs no GPU: every `data\mmlu\*.json` stores the four letter probabilities per item (`rows[].probs`), so ECE is a pure offline recompute, about 2 seconds. Scripts: `scripts\ece_mmlu.py` (ECE / Brier / NLL / reliability curve / paired bootstrap), `scripts\ece_family.py` (whole-family comparison and confidence correlation), `scripts\ece_family_temp.py` (family-wide temperature scaling and error placement).
+
+**v5.4 correction.** v5.3 computed only v1 / n2 / m1p and concluded "v1 is the outlier". Extending to n1 / n4 / n8 removes that claim: **v1 and n4 are statistically indistinguishable in ECE** (paired bootstrap CI straddles 0), and §25's style probe had independently found n4 closest to v1 — two unrelated methods pointing at the same pair. Only n1 / n2 / m1p differ significantly from v1. The tables and readings below are the six-voice version.
+
+### 31.2 Protocol
+
+- **Same 500 items** (seed 42, v4 protocol). The gold sequence was verified identical across all seven files (v1 / n1 / n2 / n4 / n8 / m1p / teacher), so item-by-item pairing is valid.
+- **Confidence = max of the four letter probabilities after renormalising over A/B/C/D.** This step is not optional: the four letters carry only 37–40% of the raw mass, the rest sitting on whitespace, newlines and `**`. Skipping the renormalisation yields 24–36% ECE, which measures the protocol, not the model.
+- **15 equal-mass bins** (about 33 items each) so no bin is empty; 95% CIs from a 2,000-draw bootstrap over items.
+- **Brier (multi-class) and NLL** as bin-free companions; not tabulated here (see script output), used only to confirm the conclusions do not depend on binning.
+- **Temperature scaled post hoc** on log-probabilities by NLL, fitted on one half of the items and evaluated on the other (2-fold cross), so the reported post-scaling ECE is not an in-sample number.
+- Forward passes: 0.
+
+### 31.3 Results
+
+| Model | acc | **ECE** | 95% CI | T | ECE after T (2-fold CV) | errors at ≥0.9 conf | errors below 0.6 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| v1 | 67.80% | **12.15%** | [10.03, 16.86] | 1.83 | 4.98% | 26 | 57 |
+| n1 | 69.00% | 8.27% | [6.76, 12.70] | 1.50 | 4.88% | 18 | 85 |
+| n2 (Terse) | 68.40% | 7.65% | [6.08, 12.11] | 1.52 | 5.01% | 10 | 88 |
+| n4 | 67.00% | 10.57% | [8.12, 14.68] | 1.64 | 5.46% | 15 | 82 |
+| n8 | 64.80% | 11.34% | [8.52, 15.16] | 1.55 | 6.14% | 12 | 94 |
+| m1p (Flat) | 69.20% | **7.39%** | [5.56, 11.59] | 1.44 | 4.80% | 13 | 94 |
+| 27B teacher | 78.00% | 7.73% | [6.30, 11.97] | 1.84 | 6.24% | 25 | 37 |
+
+Paired bootstrap ECE differences against v1 (negative = better than v1):
+
+| Voice | Difference | 95% CI | Verdict |
+| :--- | ---: | ---: | :--- |
+| n1 | −3.88 pp | [−6.78, −0.46] | significant |
+| n2 | −4.50 pp | [−7.58, −0.85] | significant |
+| **n4** | **−1.58 pp** | **[−4.79, +1.19]** | **indistinguishable** |
+| n8 | −0.82 pp | [−4.64, +1.63] | indistinguishable |
+| m1p | −4.76 pp | [−8.43, −1.02] | significant |
+
+Where the errors sit (binned by each model's own confidence; counts in items, share of that model's total errors in brackets):
+
+| Model | total wrong | ≥0.9 conf | 0.6–0.9 | <0.6 |
+| :--- | ---: | ---: | ---: | ---: |
+| v1 | 161 | 26 (16%) | 78 (48%) | 57 (35%) |
+| n1 | 155 | 18 (12%) | 52 (34%) | 85 (55%) |
+| n2 | 158 | 10 (6%) | 60 (38%) | 88 (56%) |
+| n4 | 165 | 15 (9%) | 68 (41%) | 82 (50%) |
+| n8 | 176 | 12 (7%) | 70 (40%) | 94 (53%) |
+| m1p | 154 | 13 (8%) | 47 (31%) | 94 (61%) |
+| 27B teacher | 110 | 25 (23%) | 48 (44%) | 37 (34%) |
+
+### 31.4 Readings
+
+1. **n4 and v1 are indistinguishable on calibration, so "v1 is the outlier" has to be narrowed.** ECE 10.57% vs 12.15%, paired difference −1.58 pp with CI [−4.79, +1.19]; per-item confidence correlation 0.827, top-1 agreement 85% (the same level as n1 and n8). §25 reached "n4 is closest to v1" from a completely independent 200-word probe. Two methods, one pair. Only n1 / n2 / m1p differ significantly from v1 (−3.88 / −4.50 / −4.76 pp).
+
+2. **The six voices are not a continuum but a gradient with one outer edge.** By ECE: m1p 7.39 < n2 7.65 < n1 8.27 < n4 10.57 < n8 11.34 < v1 12.15. By accuracy: n8 64.8 < n4 67.0 < v1 67.8 < n2 68.4 < n1 69.0 < m1p 69.2. The two orderings are almost exactly reversed — ECE largely follows accuracy. v1 is the single exception: 0.8 pp more accurate than n4 yet 1.6 pp worse in ECE, i.e. high *relative to its own accuracy*, but the magnitude is inside the noise and is recorded as a suspicion, not a claim.
+
+3. **What separates the voices is where the errors are, not how confident they are.** Mean confidence sits in a 74.8–79.9% band across all six, yet the error placement differs widely: 26 of v1's errors (16% of its mistakes) sit at ≥0.9 confidence, against 10 (6%) for n2 and 13 (8%) for m1p; in the low band, v1 has only 57 errors below 0.6 while m1p has 94. **m1p's mistakes are laid out in the open; v1's hide inside certainty.** The teacher is worst on this metric — 23% of its errors (25 items) at ≥0.9 confidence — despite being the most accurate model of the seven.
+
+4. **One temperature erases the differences, so scale is primary and shape secondary.** 2-fold cross-validated temperature scaling: v1 T = 1.83 → 4.98%; n1 1.50 → 4.88%; n2 1.52 → 5.01%; n4 1.64 → 5.46%; n8 1.55 → 6.14%; m1p 1.44 → 4.80%; teacher 1.84 → 6.24%. All six converge into 4.80–6.14%, v1's 4.5 pp deficit disappears, and the teacher ends up last. The raw ECE spread is therefore mostly an uncalibrated confidence *scale*, not a broken shape; what survives scaling — where the errors sit — is the real signal.
+
+5. **On accuracy and calibration jointly, v1 is dominated by n1 / n2 / m1p and mirrors n4.** It is 0.6–2.2 pp less accurate and 3.9–4.8 pp worse in ECE (all significant). v1 remains the baseline voice for reasons outside these two columns (it is the only build with a full RP-Bench run and is the reference for repetition and cadence), and the release note should say so explicitly.
+
+### 31.5 Limitations
+
+- **ECE on 500 items is noisy**: bootstrap CIs span 5–7 pp, and the statistic is bin-sensitive (15 equal-mass vs 10 equal-width bins differ by 1–2 pp). "n1 / n2 / m1p beat v1 by 3.9–4.8 pp" is claimable; "v1 is 1.6 pp worse than n4" and "n2 beats m1p by 0.26 pp" are not.
+- **This is calibration of a four-way decision, not of generation.** Sequence-level confidence would need per-token entropy or a scorer; not collected here. Do not read 12% as "how trustworthy the model's prose is".
+- **Temperature scaling is post hoc and needs held-out data.** The 2-fold split stays inside the same 500 items and is therefore optimistic; a single global temperature also cannot fix conditional miscalibration (e.g. per-subject).
+- **One item set only.** Resampling 500 new items requires new forward passes; only the seed-42 set is stored.
+- **The error-placement table bins by each model's own confidence**, so the item sets differ per row; read the shares as a trend, not as a paired test.
+
+### 31.6 Disposition
+
+- **Release scope unchanged.** The three voices remain the equivalence class of conclusion 10; ECE does not enter the selection criterion, which stays MMLU pairing plus the cadence probe of §25.
+- **One usage warning**: v1's confidence must not be read as a probability (16% of its errors sit at ≥0.9; in the 0.7–0.9 band, "0.85" means about 57% correct). For thresholds, abstention or gating, apply temperature scaling first (v1 T ≈ 1.83, n4 T ≈ 1.64) or use n1 / n2 / m1p directly.
+- **ECE does not go into the pitch.** It moves a lot with the protocol (four-way vs generation), and the fact that 24B lands at the teacher's level shows it is not measuring pruning quality.
+
+## 32. Follow-up: did v1's PPL go too low? (2026-12-04, v5.6)
+
+### 32.1 The question has to be made decidable first
+
+"PPL too low" is not a well-formed proposition: log-likelihood is a proper score, and on a fixed corpus lower is simply better — there is no "too good". Only two failure modes are decidable, and they must be handled separately:
+
+- **Case one: the gap is not significant.** That is a statistics problem, and what it says is "not measured", not "excessive".
+- **Case two: sharpness exceeds what the data supports.** The test is not a lower PPL on the original corpus but **worse NLL / Brier on another distribution** while accuracy fails to follow.
+
+Both steps are taken below. The short answer: case one holds, case two holds only halfway — sharpness really does rise, but most of that rise is a scalar a single temperature removes.
+
+### 32.2 Step one: those 0.02 nats are noise
+
+The three voices were run under the §28.2 protocol (`wiki.test.raw`, `-c 512 --chunks 8`, `-fa on -ngl 99`). v1 reproduces 11.2064, digit for digit, confirming the protocol matches:
+
+| Voice | PPL@512 | mean NLL | chunk SD | SE of mean | PPL 95% CI |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| v1 | 11.2064 | 2.4165 | 0.321 | 0.1136 | [8.57, 14.66] |
+| Terse (n2) | 11.4616 | 2.4390 | — | 0.1079 | — |
+| Flat (m1p) | 11.5898 | 2.4501 | — | 0.1049 | — |
+| 27B teacher | 12.1476 | — | — | — | historic, same protocol |
+
+| Contrast | Δ nats/token | SE of difference | t |
+| :--- | ---: | ---: | ---: |
+| v1 − Terse | −0.0225 | 0.157 | −0.14 |
+| v1 − Flat | −0.0336 | 0.153 | −0.22 |
+| Terse − Flat | −0.0111 | 0.150 | −0.07 |
+
+Eight chunks is only 4,096 tokens, and the chunk-level NLL standard deviation is already 0.32 nats — **the variation between chunks is an order of magnitude larger than the difference between models**. v1's 95% PPL interval [8.6, 14.7] overlaps the other two almost completely. So "v1 has the lowest PPL" is currently a numeric ordering, not a statistical fact, and using it to explain the 4.5 pp ECE gap of §31 means building three storeys on a 0.2σ displacement.
+
+**How many tokens it would take (this corrects the optimistic estimate written in v5.5)**: the full wikitext-2 test split is about 245k tokens, i.e. 479 chunks, which brings the single-model SE to 0.32/√479 ≈ 0.0146 and the unpaired difference SE to about 0.021 — only 1.1σ for 0.0225 nats, so **running the whole split is still not enough**. Two ways out: (a) extend to about 800k tokens (2σ needs SE ≤ 0.011 unpaired); or (b) switch to a paired design, computing per-chunk differences on identical text, where the two models are strongly correlated and the paired SE drops well below 0.021 — the full split might then suffice, but a paired SE needs per-chunk values, and the existing logs only kept cumulative ones, so it means a re-run. Neither was done.
+
+### 32.3 Step two: on the task distribution, the sharpness is real but buys nothing
+
+PPL is a corpus average, and it can be lowered by improvements that have nothing to do with understanding, such as compressing high-frequency function words harder. The proper scores on the same 500 MMLU items (four options renormalised) tell a different story:
+
+| Voice | Accuracy | NLL | Brier | NLL after scaling | Brier after scaling | T |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v1 | 67.80% | 1.0020 | 0.4741 | 0.8695 | 0.4453 | 1.83 |
+| n2 (Terse) | 68.40% | 0.8706 | 0.4185 | 0.8183 | 0.4103 | 1.52 |
+| m1p (Flat) | 69.20% | 0.8717 | 0.4004 | 0.8309 | 0.3992 | 1.44 |
+
+v1 is worst on all three at once: accuracy 0.6–2.2 pp lower, NLL 0.13 nats higher, Brier 0.055–0.074 higher. **That is the textbook shape of "sharpness up, resolution not up"**: it pushes probability to extremes without being right any more often. Strictly speaking, v1 is not "PPL too low" but "**sharper on one corpus, and sharper *and* wronger on another**" — the first is the PPL reading, the second the calibration reading, and the two should not be merged.
+
+### 32.4 Strip the scalar and little is left
+
+A single temperature (2-fold CV, fit on even items, evaluate on odd, and vice versa) pulls v1's NLL from 1.0020 to 0.8695, recovering 0.1325 nats; against n2 it is still +0.051 and against m1p +0.039. That is:
+
+- roughly **seven tenths** of v1's proper-score deficit is a **scalar that can be divided out** — not "it knows less", but "its whole distribution is set one notch too cold";
+- the remaining **0.04 nats** is the shape difference, the same magnitude as the "where the errors sit" split in §31 (16% vs 6% of errors hidden at ≥0.9).
+
+This split decides the remedy: **if "too low" holds at all, the main term is an uncalibrated temperature, not weights that lost something.** Weight-level fixes (changing the layer table, recovery training) cannot touch those 0.09 nats; dividing by 1.83 can.
+
+### 32.5 A by-product: one layer swap, three statistics, one order of magnitude apart
+
+v1 removes `{9,10,15,16,17,28,29,31}`; n2 removes `{9,10,15,16,17,28,31,46}` — **a single swap, 29 for 46**, with an identical budget (8 layers / 14 full attention). How the three statistics respond to that one perturbation:
+
+| Statistic | v1 vs n2 | Reading |
+| :--- | ---: | :--- |
+| MMLU | 339 vs 342 (3 items / 0.6 pp, paired p = 0.81) | noise |
+| PPL@512 | 11.2064 vs 11.4616 (−0.0225 nats, t −0.14) | noise |
+| ECE (15 equal-mass) | 12.15% vs 7.65% (+4.50 pp) | robust across binnings, see below |
+
+The ECE gap under six binnings (paired bootstrap, 2000 resamples):
+
+| Binning | v1 − n2 | 95% CI | Contains 0 |
+| :--- | ---: | :--- | :--- |
+| 10 equal-mass | +4.20 pp | [+1.08, +7.87] | no |
+| 15 equal-mass | +4.50 pp | [+0.95, +7.55] | no |
+| 20 equal-mass | +3.20 pp | [+0.25, +7.35] | no |
+| 30 equal-mass | +3.67 pp | [−0.21, +6.85] | **yes** |
+| 10 equal-width | +5.47 pp | [+1.93, +8.47] | no |
+| 20 equal-width | +5.35 pp | [+1.63, +7.82] | no |
+
+Five of six exclude 0; only the 30-bin equal-mass case (~17 items per bin) straddles it, and paired bootstrap at that granularity is itself unreliable, so it is not a counterexample. The 4–5 pp gap is therefore **broadly robust but not set in stone** — write "robust", not "certain".
+
+The sensible reading is not "layer 29 carries calibration" but: **calibration (ECE) is a high-gain statistic under small perturbations of the layer table, while accuracy and PPL are low-gain.** The same perturbation is amplified to 4.5 pp in ECE and to 3 items in MMLU. Hence a methodological conclusion: **ECE cannot serve as the objective for choosing a layer table** (it will fit noise), only as an after-the-fact check; and conversely, a 4 pp ECE difference at release should not be read as "one layer's worth of capability missing".
+
+### 32.6 Verdict
+
+- **"v1's PPL went too low" does not hold** — the "drop" itself sits inside 0.2σ, so the premise collapses.
+- **What does hold is a weaker, actionable statement**: v1's distribution is uniformly sharper (T 1.83 against 1.44–1.52 for the other two), and that sharpness does not convert into accuracy on the task distribution, only into overconfidence (16% of its errors sit at ≥0.9).
+- **Two levels of remedy**: if logits are under your control, divide by 1.83 (or 1.84 to match the teacher) and recover seven tenths of the deficit; if you do not want this voice at all, use n2 / m1p.
+
+### 32.7 What would actually settle "too low"
+
+1. **Split the NLL by position (function words vs content words).** Half the tokens in wikitext are high-frequency function words, and ternary quantisation collapses there most easily. If v1's advantage is entirely in function words, it is "compressing the easy part harder", unrelated to understanding — zero cost, most likely to settle it, not done.
+2. **Extend to 800k tokens, or switch to a paired design.** See the correction in 32.2: the full 245k split is not enough.
+3. **Change the corpus.** Recompute PPL on MMLU-style text built from question stems plus options; if v1 is no longer lowest, or is highest, the wikitext advantage is corpus-specific.
+4. **Calibration on the generation side.** Every ECE here is four-way decision calibration; sequence-level confidence (per-token entropy, sequence scoring) was not collected, so whether the overconfidence takes the same form in generation is unknown.
+
+### 32.8 Relation to §28.2 and §31
+
+§28.2 says PPL measures concentration for this family; §31 says the ECE differences between the six voices are mostly one scalar with "where the errors sit" leftover; §32 joins them: **higher concentration implies overconfidence, but the "higher" itself does not stand on 4k tokens.** The three sections agree and nothing needs re-editing. The one correction is the optimistic "250k tokens" estimate in 32.2 — that was wrong, the full split is not enough either, and it is flagged in the text.
+
